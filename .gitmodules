@@ -13,3 +13,6 @@
 [submodule "third_party/cgltf"]
 	path = third_party/cgltf
 	url = git@github.com:jkuhlmann/cgltf.git
+[submodule "third_party/OffsetAllocator"]
+	path = third_party/OffsetAllocator
+	url = https://github.com/tonadr1022/OffsetAllocator.git

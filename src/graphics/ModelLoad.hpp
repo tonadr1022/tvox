@@ -21,6 +21,7 @@ struct Mesh {
   uint32_t vertex_count;
   uint32_t index_offset_idx;
   uint32_t index_count;
+  uint32_t material_idx;
 };
 
 // TODO:
@@ -44,6 +45,8 @@ struct Model {
   std::vector<Mesh> meshes;
   std::vector<Material> materials;
   std::vector<BindlessTexture> textures;
+  rhi::Buffer vert_buf;
+  rhi::Buffer index_buf;
 };
 
 class UploadQueue;

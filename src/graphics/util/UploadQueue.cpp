@@ -44,6 +44,14 @@ void UploadQueue::upload_to_texture(rhi::Texture& texture, const TextureUploadDe
                                   glm::uvec3{desc.src_size.x, 1, 1}, glm::uvec3{0, y, 0});
   }
 
+  if (desc.generate_mipmaps && texture.desc.mip_count > 1) {
+    enc->barrier(rhi::Stage::Transfer, rhi::Access::TransferWrite, rhi::Stage::Transfer,
+                 rhi::Access::TransferRead | rhi::Access::TransferWrite);
+    enc->generate_mipmaps(texture);
+    enc->barrier(rhi::Stage::Transfer, rhi::Access::TransferWrite, rhi::Stage::AllCommands,
+                 rhi::Access::ShaderRead);
+  }
+
   device_->end_cmd_encoder(enc);
 
   cmd_encoders_.push_back(enc);

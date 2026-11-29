@@ -10,6 +10,8 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image/stb_image.h"
 
+#include <algorithm>
+
 namespace gfx {
 
 namespace {
@@ -170,11 +172,14 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
                                              index_accessor->count) == index_accessor->count);
       }
 
+      // TODO: default material
+      ASSERT(primitive.material);
       model.meshes.emplace_back(Mesh{
           .vertex_offset_idx = vertex_offset_idx,
           .vertex_count = vertex_count,
           .index_offset_idx = index_offset_idx,
           .index_count = index_count,
+          .material_idx = static_cast<uint32_t>(primitive.material - data->materials),
       });
     }
   }
@@ -187,19 +192,26 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     int desired_channels = 4;
     void* data = stbi_load(dir.string().c_str(), &x, &y, &channels, desired_channels);
     ASSERT(data);
+    uint32_t mip_count = 1;
+    for (auto mip_width = static_cast<uint32_t>(x), mip_height = static_cast<uint32_t>(y);
+         mip_width > 1 || mip_height > 1; mip_count++) {
+      mip_width = std::max(1u, mip_width / 2);
+      mip_height = std::max(1u, mip_height / 2);
+    }
     TextureUploadDesc upload_desc{
         .src_size = {x, y, 1},
         .data = data,
         .array_layers = 1,
-        .mip_count = 1,
+        .mip_count = mip_count,
         .bytes_per_row = static_cast<uint32_t>(x * desired_channels),
+        .generate_mipmaps = true,
     };
     device.create_texture(texture, rhi::TextureDesc{
                                        .width = static_cast<uint32_t>(x),
                                        .height = static_cast<uint32_t>(y),
                                        .depth = 1,
                                        .array_length = 1,
-                                       .mip_count = 1,
+                                       .mip_count = mip_count,
                                        .format = rhi::Format::Rgba8Unorm,
                                        .usage = rhi::TextureUsage::ShaderRead,
                                    });
@@ -209,7 +221,34 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     stbi_image_free(data);
   }
 
+  for (size_t material_i = 0; material_i < data->materials_count; material_i++) {
+    const cgltf_material& material = data->materials[material_i];
+    FATAL_IF(!material.has_pbr_metallic_roughness);
+    const cgltf_texture* base_color_tex =
+        material.pbr_metallic_roughness.base_color_texture.texture;
+    FATAL_IF(!base_color_tex);
+    const cgltf_image* image = base_color_tex->image;
+    FATAL_IF(!image);
+    FATAL_IF(image < data->images);
+    auto& loaded_texture = model.textures[image - data->images];
+
+    model.materials.emplace_back(Material{.albedo_idx = loaded_texture.index});
+  }
+
   cgltf_free(data);
+
+  device.create_buffer(
+      {.size = sizeof(Vertex) * vertices.size(), .memory_type = rhi::MemoryType::GpuOnly},
+      model.vert_buf);
+  device.create_buffer(
+      {.size = sizeof(uint32_t) * indices.size(), .memory_type = rhi::MemoryType::GpuOnly},
+      model.index_buf);
+  upload_queue.upload_to_buffer(
+      model.vert_buf, 0,
+      {reinterpret_cast<std::byte*>(vertices.data()), vertices.size() * sizeof(Vertex)});
+  upload_queue.upload_to_buffer(
+      model.index_buf, 0,
+      {reinterpret_cast<std::byte*>(indices.data()), indices.size() * sizeof(uint32_t)});
 
   return model;
 }

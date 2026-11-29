@@ -1,6 +1,7 @@
 add_subdirectory(SDL)
 add_subdirectory(metal-cpp)
 add_subdirectory(glm)
+add_subdirectory(OffsetAllocator)
 
 add_library(cgltf INTERFACE)
 target_include_directories(cgltf INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cgltf)

@@ -14,6 +14,7 @@
 #include "graphics/shaders/TechniqueRegistry.hpp"
 #include "post_process_shared.h"
 #include "vertex_shared.h"
+#include <cstddef>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
@@ -37,9 +38,6 @@ const ShaderTechniqueDesc::StageDesc* find_stage(const ShaderTechniqueDesc& tech
   return nullptr;
 }
 
-uint64_t last_time{};
-Model model_res;
-
 } // namespace
 
 Renderer::Renderer() = default;
@@ -58,9 +56,6 @@ void Renderer::init(const InitInfo& info) {
 
   texture_descriptor_index_allocator_.init(
       512); // TODO: don't hardcode this. might need to make desc heap public
-
-  model_res = load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
-                         "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf");
 
   device_->create_timeline_semaphore(latest_completion_sema_.sema);
 
@@ -86,20 +81,11 @@ void Renderer::init(const InitInfo& info) {
     device_->create_cmd_pool(cmd_pool, 0);
   }
 
-  {
-    auto& verts = model_res.vertices;
-    device_->create_buffer(
-        {.size = sizeof(Vertex) * verts.size(), .memory_type = MemoryType::GpuOnly}, vert_buf_);
-    device_->create_buffer(
-        {.size = sizeof(uint32_t) * model_res.indices.size(), .memory_type = MemoryType::GpuOnly},
-        index_buf_);
-    upload_queue_.upload_to_buffer(vert_buf_, 0,
-                                   {reinterpret_cast<std::byte*>(model_res.vertices.data()),
-                                    model_res.vertices.size() * sizeof(Vertex)});
-    upload_queue_.upload_to_buffer(index_buf_, 0,
-                                   {reinterpret_cast<std::byte*>(model_res.indices.data()),
-                                    model_res.indices.size() * sizeof(uint32_t)});
-  }
+  models_.emplace_back(
+      load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
+                 "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf"));
+  instances_.emplace_back(ModelInstance{.position = {-2, 0, -2}});
+  instances_.emplace_back(ModelInstance{});
 
   for (size_t i = 0; i < k_max_frames_in_flight; i++) {
     device_->create_buffer({.size = 1024ull * 1024, .memory_type = MemoryType::CpuVisible},
@@ -141,7 +127,7 @@ void Renderer::render() {
   float aspect = static_cast<float>(w) / static_cast<float>(h);
 
   glm::mat4 projection_matrix = glm::perspective(glm::radians(70.f), aspect, 0.1f, 500.f);
-  glm::mat4 view_matrix = glm::lookAt(glm::vec3{0, 5, 5}, glm::vec3{0, 0, 0}, glm::vec3{0, 1, 0});
+  glm::mat4 view_matrix = glm::lookAt(glm::vec3{0, 5, 20}, glm::vec3{0, 0, 0}, glm::vec3{0, 1, 0});
 
   size_t frame_in_flight = frame_num_ % frames_in_flight_;
   auto& frame_allocator = frame_allocators_[frame_in_flight];
@@ -155,7 +141,7 @@ void Renderer::render() {
   auto compute_root_data = frame_allocator->allocate<BasicRoot>(1);
   *compute_root_data.cpu = BasicRoot{
       .output_result = static_cast<float*>(test_gpu_allocation_buffer_.gpu_ptr),
-      .color_x = std::sin(SDL_GetTicksNS() / 1000.f / 1000.f / 1000.f * 10),
+      .color_x = 1,
   };
 
   enc->dispatch(compute_root_data.gpu, 1, 1, 1);
@@ -166,19 +152,29 @@ void Renderer::render() {
     auto depth_att = RenderAttInfo::depth_stencil_att({.tex = &depth_att_tex_}, LoadOp::DontCare);
     RenderAttInfo color_atts[] = {
         RenderAttInfo::color_att({.tex = &color_att_tex_}, LoadOp::DontCare,
-                                 {.color = glm::vec4{1, 0.5, 0.5, 1}}),
+                                 {.color = glm::vec4{0.1, 0.2, 0.2, 1}}),
     };
     enc->begin_rendering(w, h, color_atts, &depth_att);
     enc->bind_pipeline(basic_);
-    auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
-    ASSERT(!model_res.textures.empty());
-    *forward_root_data.cpu = ForwardRoot{
-        .view_proj = glm::transpose(projection_matrix * view_matrix),
-        .output_result = static_cast<float*>(test_gpu_allocation_buffer_.gpu_ptr),
-        .vertices = reinterpret_cast<Vertex*>(vert_buf_.gpu_ptr),
-        .albedo_idx = model_res.textures[0].index,
-    };
-    enc->draw_indexed(forward_root_data.gpu, model_res.indices.size(), index_buf_);
+    for (const auto& instance : instances_) {
+      auto& model = models_[instance.model_idx];
+      for (const auto& node : model.nodes) {
+        if (node.mesh_idx == k_invalid_index) {
+          continue;
+        }
+        const auto& mesh = model.meshes[node.mesh_idx];
+        const auto& material = model.materials[mesh.material_idx];
+        auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
+        *forward_root_data.cpu = ForwardRoot{
+            .view_proj = glm::transpose(projection_matrix * view_matrix *
+                                        glm::translate(glm::mat4{1}, instance.position)),
+            .output_result = static_cast<float*>(test_gpu_allocation_buffer_.gpu_ptr),
+            .vertices = reinterpret_cast<Vertex*>(model.vert_buf.gpu_ptr),
+            .albedo_idx = material.albedo_idx,
+        };
+        enc->draw_indexed(forward_root_data.gpu, model.indices.size(), model.index_buf);
+      }
+    }
     enc->end_rendering();
     enc->barrier(rhi::Stage::ColorOutput | rhi::Stage::DepthStencilTests,
                  rhi::Access::ColorWrite | rhi::Access::DepthStencilWrite, rhi::Stage::Fragment,
@@ -191,7 +187,7 @@ void Renderer::render() {
 
     auto post_process_root = frame_allocator->allocate<PostProcessRoot>(1);
     *post_process_root.cpu = PostProcessRoot{
-        .mult = std::sin(SDL_GetTicksNS() / 1000.f / 1000.f / 1000.f * 10),
+        .mult = 1,
         .tex = color_att_tex_.index,
     };
     enc->draw(post_process_root.gpu, 3, 1, 0, 0);

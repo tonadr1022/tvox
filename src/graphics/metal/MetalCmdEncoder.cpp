@@ -220,7 +220,7 @@ void MetalCmdEncoder::draw(const void* root, uint32_t vertex_count, uint32_t ins
                                        vertex_count, instance_count, first_instance);
 }
 void MetalCmdEncoder::draw_indexed(const void* root, uint32_t index_count,
-                                   rhi::Buffer& index_buffer) {
+                                   const rhi::Buffer& index_buffer) {
   set_root(root);
   ASSERT(curr_render_encoder_);
   curr_render_encoder_->drawIndexedPrimitives(
@@ -329,6 +329,13 @@ void MetalCmdEncoder::copy_texture_from_buffer(rhi::Texture& dst, uint32_t dst_s
       src_internal->buffer.get(), src_offset, bytes_per_row, 0,
       MTL::Size::Make(src_size.x, src_size.y, src_size.z), dst_internal->texture.get(), dst_slice,
       dst_mip, MTL::Origin::Make(dst_origin.x, dst_origin.y, dst_origin.z));
+}
+
+void MetalCmdEncoder::generate_mipmaps(rhi::Texture& texture) {
+  ASSERT(texture.desc.mip_count > 1);
+  start_compute();
+  auto* texture_internal = to_internal(texture);
+  curr_compute_encoder_->generateMipmaps(texture_internal->texture.get());
 }
 
 } // namespace gfx::metal

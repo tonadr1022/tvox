@@ -12,6 +12,7 @@ struct TextureUploadDesc {
   void* data{};
   uint32_t array_layers{}, mip_count{};
   uint32_t bytes_per_row{};
+  bool generate_mipmaps{};
 };
 
 class UploadQueue {

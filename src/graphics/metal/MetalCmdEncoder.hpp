@@ -30,7 +30,8 @@ public:
 
   void draw(const void* root, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex,
             uint32_t first_instance) override;
-  void draw_indexed(const void* root, uint32_t index_count, rhi::Buffer& index_buffer) override;
+  void draw_indexed(const void* root, uint32_t index_count,
+                    const rhi::Buffer& index_buffer) override;
   void dispatch(const void* root, uint32_t thread_groups_x, uint32_t thread_groups_y,
                 uint32_t thread_groups_z) override;
   void barrier(rhi::Stage before, rhi::Access before_access, rhi::Stage after,
@@ -40,6 +41,7 @@ public:
   void copy_texture_from_buffer(rhi::Texture& dst, uint32_t dst_slice, uint32_t dst_mip,
                                 rhi::Buffer& src, uint32_t src_offset, uint32_t bytes_per_row,
                                 glm::uvec3 src_size, glm::uvec3 dst_origin) override;
+  void generate_mipmaps(rhi::Texture& texture) override;
 
   NS::SharedPtr<MTL4::RenderCommandEncoder> curr_render_encoder_;
   NS::SharedPtr<MTL4::ComputeCommandEncoder> curr_compute_encoder_;

@@ -1,14 +1,17 @@
 #pragma once
 
 #include "graphics/BindlessTexture.hpp"
+#include "graphics/ModelLoad.hpp"
 #include "graphics/rhi/Graphics.hpp"
 #include "graphics/shaders/ShaderCache.hpp"
 #include "graphics/util/BumpAllocator.hpp"
 #include "graphics/util/IndexAllocator.hpp"
 #include "graphics/util/UploadQueue.hpp"
+#include "instance_data_shared.h"
 
 #include <filesystem>
 #include <memory>
+#include <offsetAllocator.hpp>
 #include <optional>
 #include <string_view>
 
@@ -16,6 +19,41 @@ namespace gfx {
 namespace rhi {
 class Device;
 }
+
+struct ModelInstance {
+  glm::vec3 position;
+  // TODO: better way to reference models
+  uint32_t model_idx;
+};
+
+template <typename T>
+class SubAllocatedBuffer {
+public:
+  SubAllocatedBuffer(rhi::Device& device, uint32_t capacity) : offset_allocator_(capacity) {
+    device.create_buffer(
+        rhi::BufferDesc{
+            .size = static_cast<size_t>(capacity * sizeof(T)),
+            .memory_type = rhi::MemoryType::GpuOnly,
+        },
+        buffer_);
+  }
+
+  OffsetAllocator::Allocation allocate(UploadQueue& upload_queue, std::span<T> data) {
+    size_t size_bytes = data.size_bytes();
+    auto allocation = offset_allocator_.allocate(data.size());
+    upload_queue.upload_to_buffer(buffer_, allocation.offset * sizeof(T), data);
+    return allocation;
+  }
+
+private:
+  OffsetAllocator::Allocator offset_allocator_;
+  rhi::Buffer buffer_;
+};
+
+struct ModelGpuManager {
+  OffsetAllocator::Allocator instance_data_index_allocator{1024};
+  rhi::Buffer instance_data_buf;
+};
 
 class Renderer {
 public:
@@ -55,12 +93,13 @@ private:
 
   BindlessTexture color_att_tex_;
   BindlessTexture depth_att_tex_;
-  rhi::Buffer vert_buf_;
-  rhi::Buffer index_buf_;
   rhi::Buffer frame_scratch_buffers_[2];
   std::optional<BumpAllocator> frame_allocators_[2];
   rhi::Buffer test_gpu_allocation_buffer_;
   rhi::CmdPool cmd_pools_[rhi::k_max_frames_in_flight];
   IndexAllocator texture_descriptor_index_allocator_;
+  std::vector<Model> models_;
+  std::vector<ModelInstance> instances_;
+  SubAllocatedBuffer<InstanceGPUData> instance_data_buf_;
 };
 } // namespace gfx
