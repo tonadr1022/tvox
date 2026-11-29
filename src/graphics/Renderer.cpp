@@ -14,9 +14,12 @@
 #include "instance_data_shared.h"
 #include "post_process_shared.h"
 #include "util/StopWatch.hpp"
+#include <array>
 #include <cstddef>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
+#include <span>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_video.h>
@@ -26,6 +29,40 @@ namespace gfx {
 using namespace rhi;
 
 namespace {
+
+template <typename T>
+void upload_gpu_buffer(rhi::Device& device, UploadQueue& upload_queue, std::vector<T>& data,
+                       rhi::Buffer& buffer) {
+  static_assert(std::is_trivially_copyable_v<T>);
+  const size_t byte_size = std::max(data.size() * sizeof(T), sizeof(T));
+  FATAL_IF(
+      !device.create_buffer({.size = byte_size, .memory_type = rhi::MemoryType::GpuOnly}, buffer),
+      "Failed to create GPU scene buffer");
+  if (!data.empty()) {
+    upload_queue.upload_to_buffer(
+        buffer, 0,
+        std::span<std::byte>{reinterpret_cast<std::byte*>(data.data()), data.size() * sizeof(T)});
+  }
+}
+
+std::array<glm::vec4, 6> make_frustum_planes(const glm::mat4& view_projection) {
+  const auto row = [&view_projection](size_t row_idx) {
+    return glm::vec4{view_projection[0][row_idx], view_projection[1][row_idx],
+                     view_projection[2][row_idx], view_projection[3][row_idx]};
+  };
+  const glm::vec4 row0 = row(0);
+  const glm::vec4 row1 = row(1);
+  const glm::vec4 row2 = row(2);
+  const glm::vec4 row3 = row(3);
+  std::array<glm::vec4, 6> planes{row3 + row0, row3 - row0, row3 + row1,
+                                  row3 - row1, row3 + row2, row3 - row2};
+  for (glm::vec4& plane : planes) {
+    const float normal_length = glm::length(glm::vec3{plane});
+    FATAL_IF(normal_length <= 0.0f, "Invalid camera frustum plane");
+    plane /= normal_length;
+  }
+  return planes;
+}
 
 const ShaderTechniqueDesc::StageDesc* find_stage(const ShaderTechniqueDesc& tech,
                                                  ShaderType stage) {
@@ -52,9 +89,8 @@ void Renderer::init(const InitInfo& info) {
       .desired_copy_only_queue_count = 1,
   });
 
-  instance_data_buf_.emplace(*device_, 1024 * 10);
-  mesh_data_buf_.emplace(*device_, 1024 * 10);
-  material_data_buf_.emplace(*device_, 1024);
+  mesh_shaders_enabled_ = device_->get_device_caps().mesh_shaders;
+  LINFO("mesh shaders: {}", mesh_shaders_enabled_ ? "available" : "unavailable");
 
   upload_queue_.init(device_.get(), 128ull * 1024 * 1024, 10);
 
@@ -92,50 +128,99 @@ void Renderer::init(const InitInfo& info) {
     //                "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf"));
     models_.emplace_back(load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
                                     "/Users/tony/models3/Models/Sponza/glTF/Sponza.gltf"));
-    auto& model = models_.back();
-    std::vector<MaterialGPUData> material_gpu_datas;
-    material_gpu_datas.reserve(model.materials.size());
-    for (const auto& material : model.materials) {
-      material_gpu_datas.emplace_back(MaterialGPUData{.albedo_idx = material.albedo_idx});
-    }
-    const auto material_allocation =
-        material_data_buf_->allocate(upload_queue_, material_gpu_datas);
-    FATAL_IF(material_allocation.offset == OffsetAllocator::Allocation::NO_SPACE,
-             "Material GPU data buffer is full");
+  }
 
-    std::vector<MeshGPUData> mesh_gpu_datas;
-    mesh_gpu_datas.reserve(model.meshes.size());
-    for (const auto& mesh : model.meshes) {
+  std::vector<Vertex> packed_vertices;
+  std::vector<uint32_t> packed_indices;
+  std::vector<InstanceGPUData> instance_gpu_data;
+  std::vector<MeshGPUData> mesh_gpu_data;
+  std::vector<MaterialGPUData> material_gpu_data;
+  std::vector<MeshletGPUData> meshlet_gpu_data;
+  std::vector<uint32_t> meshlet_vertex_data;
+  std::vector<MeshletTriangle> meshlet_triangle_data;
+  std::vector<MeshletCandidate> meshlet_candidates;
+
+  for (const Model& model : models_) {
+    FATAL_IF(packed_vertices.size() > std::numeric_limits<uint32_t>::max() ||
+                 packed_indices.size() > std::numeric_limits<uint32_t>::max() ||
+                 mesh_gpu_data.size() > std::numeric_limits<uint32_t>::max() ||
+                 material_gpu_data.size() > std::numeric_limits<uint32_t>::max() ||
+                 meshlet_gpu_data.size() > std::numeric_limits<uint32_t>::max() ||
+                 instance_gpu_data.size() > std::numeric_limits<uint32_t>::max(),
+             "GPU scene data exceeds 32-bit shader indexing");
+    const uint32_t vertex_base = static_cast<uint32_t>(packed_vertices.size());
+    const uint32_t index_base = static_cast<uint32_t>(packed_indices.size());
+    const uint32_t mesh_base = static_cast<uint32_t>(mesh_gpu_data.size());
+    const uint32_t material_base = static_cast<uint32_t>(material_gpu_data.size());
+    const uint32_t meshlet_base = static_cast<uint32_t>(meshlet_gpu_data.size());
+    const uint32_t meshlet_vertices_base = static_cast<uint32_t>(meshlet_vertex_data.size());
+    const uint32_t meshlet_triangles_base = static_cast<uint32_t>(meshlet_triangle_data.size());
+
+    packed_vertices.insert(packed_vertices.end(), model.vertices.begin(), model.vertices.end());
+    packed_indices.reserve(packed_indices.size() + model.indices.size());
+    for (const uint32_t index : model.indices) {
+      packed_indices.push_back(vertex_base + index);
+    }
+    for (const Material& material : model.materials) {
+      material_gpu_data.emplace_back(MaterialGPUData{.albedo_idx = material.albedo_idx});
+    }
+    for (const MeshletGPUData& source_meshlet : model.meshlets) {
+      MeshletGPUData meshlet = source_meshlet;
+      meshlet.vertex_offset += meshlet_vertices_base;
+      meshlet.triangle_offset += meshlet_triangles_base;
+      meshlet_gpu_data.emplace_back(meshlet);
+    }
+    for (const uint32_t vertex_idx : model.meshlet_vertices) {
+      meshlet_vertex_data.emplace_back(vertex_base + vertex_idx);
+    }
+    meshlet_triangle_data.insert(meshlet_triangle_data.end(), model.meshlet_triangles.begin(),
+                                 model.meshlet_triangles.end());
+
+    for (const Mesh& mesh : model.meshes) {
       FATAL_IF(mesh.material_idx >= model.materials.size(), "Mesh has an invalid material index");
-      mesh_gpu_datas.emplace_back(MeshGPUData{
-          .material_id = material_allocation.offset + mesh.material_idx,
+      mesh_gpu_data.emplace_back(MeshGPUData{
+          .material_id = material_base + mesh.material_idx,
+          .meshlet_base = meshlet_base + mesh.meshlet_base,
+          .meshlet_count = mesh.meshlet_count,
       });
     }
-    const auto mesh_allocation = mesh_data_buf_->allocate(upload_queue_, mesh_gpu_datas);
-    FATAL_IF(mesh_allocation.offset == OffsetAllocator::Allocation::NO_SPACE,
-             "Mesh GPU data buffer is full");
 
-    std::vector<InstanceGPUData> instance_gpu_datas;
-    instance_gpu_datas.reserve(model.draws.size());
-    for (const auto& draw : model.draws) {
+    for (const ModelDraw& draw : model.draws) {
       FATAL_IF(draw.mesh_idx >= model.meshes.size(), "Model draw has an invalid mesh index");
-      instance_gpu_datas.emplace_back(InstanceGPUData{
+      const Mesh& mesh = model.meshes[draw.mesh_idx];
+      FATAL_IF(instance_gpu_data.size() > std::numeric_limits<uint32_t>::max(),
+               "GPU instance count exceeds 32-bit shader indexing");
+      const uint32_t instance_id = static_cast<uint32_t>(instance_gpu_data.size());
+      instance_gpu_data.emplace_back(InstanceGPUData{
           .transform = glm::transpose(draw.transform),
-          .mesh_id = mesh_allocation.offset + draw.mesh_idx,
+          .mesh_id = mesh_base + draw.mesh_idx,
       });
-    }
-    const auto instance_allocation =
-        instance_data_buf_->allocate(upload_queue_, instance_gpu_datas);
-    FATAL_IF(instance_allocation.offset == OffsetAllocator::Allocation::NO_SPACE,
-             "Instance GPU data buffer is full");
-    for (size_t draw_idx = 0; draw_idx < model.draws.size(); ++draw_idx) {
       draw_items_.emplace_back(DrawItem{
-          .model_idx = static_cast<uint32_t>(models_.size() - 1),
-          .mesh_idx = model.draws[draw_idx].mesh_idx,
-          .instance_data_idx = instance_allocation.offset + static_cast<uint32_t>(draw_idx),
+          .instance_data_idx = instance_id,
+          .first_index = index_base + mesh.index_offset_idx,
+          .index_count = mesh.index_count,
       });
+      for (uint32_t meshlet_idx = 0; meshlet_idx < mesh.meshlet_count; ++meshlet_idx) {
+        FATAL_IF(meshlet_candidates.size() == std::numeric_limits<uint32_t>::max(),
+                 "GPU meshlet candidate count exceeds 32-bit shader indexing");
+        meshlet_candidates.emplace_back(MeshletCandidate{
+            .instance_id = instance_id,
+            .meshlet_id = meshlet_base + mesh.meshlet_base + meshlet_idx,
+        });
+      }
     }
   }
+  meshlet_candidate_count_ = static_cast<uint32_t>(meshlet_candidates.size());
+
+  upload_gpu_buffer(*device_, upload_queue_, packed_vertices, vertices_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, packed_indices, indices_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, instance_gpu_data, instance_data_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, mesh_gpu_data, mesh_data_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, material_gpu_data, material_data_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, meshlet_gpu_data, meshlet_data_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, meshlet_vertex_data, meshlet_vertices_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, meshlet_triangle_data, meshlet_triangles_buf_);
+  upload_gpu_buffer(*device_, upload_queue_, meshlet_candidates, meshlet_candidates_buf_);
 
   for (size_t i = 0; i < k_max_frames_in_flight; i++) {
     device_->create_buffer({.size = 1024ull * 1024 * 10, .memory_type = MemoryType::CpuVisible},
@@ -192,26 +277,48 @@ void Renderer::render(const CameraInfo& camera) {
                                  {.color = glm::vec4{0.1, 0.2, 0.2, 1}}),
     };
     enc->begin_rendering(w, h, color_atts, &depth_att);
-    enc->bind_pipeline(basic_);
     enc->set_depth_stencil_state({
         .depth_test_enabled = true,
         .depth_write_enabled = true,
         .depth_compare = CompareOp::Less,
     });
-    for (const DrawItem& draw : draw_items_) {
-      const Model& model = models_[draw.model_idx];
-      const Mesh& mesh = model.meshes[draw.mesh_idx];
-      auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
-      *forward_root_data.cpu = ForwardRoot{
-          .view_proj = glm::transpose(projection_matrix * view_matrix),
-          .vertices = reinterpret_cast<Vertex*>(model.vert_buf.gpu_ptr),
-          .instance_data = instance_data_buf_->gpu_ptr(),
-          .mesh_data = mesh_data_buf_->gpu_ptr(),
-          .material_data = material_data_buf_->gpu_ptr(),
-          .instance_id = draw.instance_data_idx,
+    const glm::mat4 view_projection = projection_matrix * view_matrix;
+    if (mesh_shaders_enabled_ && meshlet_candidate_count_ > 0) {
+      enc->bind_pipeline(meshlet_pipeline_);
+      auto root_data = frame_allocator->allocate<MeshletPassRoot>(1);
+      *root_data.cpu = MeshletPassRoot{
+          .view_proj = glm::transpose(view_projection),
+          .frustum_planes = {},
+          .vertices = reinterpret_cast<Vertex*>(vertices_buf_.gpu_ptr),
+          .instances = reinterpret_cast<InstanceGPUData*>(instance_data_buf_.gpu_ptr),
+          .meshes = reinterpret_cast<MeshGPUData*>(mesh_data_buf_.gpu_ptr),
+          .materials = reinterpret_cast<MaterialGPUData*>(material_data_buf_.gpu_ptr),
+          .meshlets = reinterpret_cast<MeshletGPUData*>(meshlet_data_buf_.gpu_ptr),
+          .meshlet_vertices = reinterpret_cast<uint32_t*>(meshlet_vertices_buf_.gpu_ptr),
+          .meshlet_triangles = reinterpret_cast<MeshletTriangle*>(meshlet_triangles_buf_.gpu_ptr),
+          .candidates = reinterpret_cast<MeshletCandidate*>(meshlet_candidates_buf_.gpu_ptr),
+          .candidate_count = meshlet_candidate_count_,
       };
-      enc->draw_indexed(forward_root_data.gpu, mesh.index_count, mesh.index_offset_idx,
-                        model.index_buf);
+      const auto frustum_planes = make_frustum_planes(view_projection);
+      std::copy(frustum_planes.begin(), frustum_planes.end(), root_data.cpu->frustum_planes);
+      const uint32_t task_groups =
+          (meshlet_candidate_count_ + MESHLET_TASK_GROUP_SIZE - 1) / MESHLET_TASK_GROUP_SIZE;
+      enc->draw_mesh_threadgroups(root_data.gpu, {task_groups, 1, 1},
+                                  {MESHLET_TASK_GROUP_SIZE, 1, 1}, {MESHLET_TASK_GROUP_SIZE, 1, 1});
+    } else {
+      enc->bind_pipeline(basic_);
+      for (const DrawItem& draw : draw_items_) {
+        auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
+        *forward_root_data.cpu = ForwardRoot{
+            .view_proj = glm::transpose(view_projection),
+            .vertices = reinterpret_cast<Vertex*>(vertices_buf_.gpu_ptr),
+            .instance_data = reinterpret_cast<InstanceGPUData*>(instance_data_buf_.gpu_ptr),
+            .mesh_data = reinterpret_cast<MeshGPUData*>(mesh_data_buf_.gpu_ptr),
+            .material_data = reinterpret_cast<MaterialGPUData*>(material_data_buf_.gpu_ptr),
+            .instance_id = draw.instance_data_idx,
+        };
+        enc->draw_indexed(forward_root_data.gpu, draw.index_count, draw.first_index, indices_buf_);
+      }
     }
     enc->end_rendering();
     enc->barrier(rhi::Stage::ColorOutput | rhi::Stage::DepthStencilTests,
@@ -260,6 +367,19 @@ void Renderer::reload_shaders() {
   }
 
   device_->create_pipeline({.vertex_shader = &basic_vs_, .fragment_shader = &basic_fs_}, basic_);
+  if (mesh_shaders_enabled_) {
+    if (!load_shader(meshlet_task_shader_, "meshlet", ShaderType::Task) ||
+        !load_shader(meshlet_shader_, "meshlet", ShaderType::Mesh) ||
+        !load_shader(meshlet_fragment_shader_, "meshlet", ShaderType::Fragment)) {
+      mesh_shaders_enabled_ = false;
+      LERROR("mesh shader pipeline unavailable; using indexed draws");
+    } else {
+      device_->create_pipeline({.mesh_shader = &meshlet_shader_,
+                                .task_shader = &meshlet_task_shader_,
+                                .fragment_shader = &meshlet_fragment_shader_},
+                               meshlet_pipeline_);
+    }
+  }
   device_->create_pipeline(
       {.vertex_shader = &post_process_vs_, .fragment_shader = &post_process_fs_}, post_process_);
 }

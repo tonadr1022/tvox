@@ -274,6 +274,19 @@ void MetalCmdEncoder::draw_indexed(const void* root, uint32_t index_count, uint3
       index_count * sizeof(uint32_t));
 }
 
+void MetalCmdEncoder::draw_mesh_threadgroups(const void* root, glm::uvec3 threadgroups,
+                                             glm::uvec3 threads_per_task_threadgroup,
+                                             glm::uvec3 threads_per_mesh_threadgroup) {
+  ASSERT(curr_render_encoder_);
+  set_root(root);
+  curr_render_encoder_->drawMeshThreadgroups(
+      MTL::Size::Make(threadgroups.x, threadgroups.y, threadgroups.z),
+      MTL::Size::Make(threads_per_task_threadgroup.x, threads_per_task_threadgroup.y,
+                      threads_per_task_threadgroup.z),
+      MTL::Size::Make(threads_per_mesh_threadgroup.x, threads_per_mesh_threadgroup.y,
+                      threads_per_mesh_threadgroup.z));
+}
+
 void MetalCmdEncoder::dispatch(const void* root, uint32_t thread_groups_x, uint32_t thread_groups_y,
                                uint32_t thread_groups_z) {
   set_root(root);

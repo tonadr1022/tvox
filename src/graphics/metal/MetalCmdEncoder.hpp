@@ -35,6 +35,9 @@ public:
             uint32_t first_instance) override;
   void draw_indexed(const void* root, uint32_t index_count, uint32_t first_index,
                     const rhi::Buffer& index_buffer) override;
+  void draw_mesh_threadgroups(const void* root, glm::uvec3 threadgroups,
+                              glm::uvec3 threads_per_task_threadgroup,
+                              glm::uvec3 threads_per_mesh_threadgroup) override;
   void dispatch(const void* root, uint32_t thread_groups_x, uint32_t thread_groups_y,
                 uint32_t thread_groups_z) override;
   void barrier(rhi::Stage before, rhi::Access before_access, rhi::Stage after,

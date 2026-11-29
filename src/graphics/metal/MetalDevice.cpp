@@ -8,6 +8,7 @@
 #include "graphics/rhi/CmdEncoder.hpp"
 #include "graphics/rhi/Device.hpp"
 #include "graphics/rhi/Graphics.hpp"
+#include "meshlet_pass_shared.h"
 
 #include <Foundation/NSSharedPtr.hpp>
 #include <Metal/MTL4CommandQueue.hpp>
@@ -76,6 +77,8 @@ MetalDevice::~MetalDevice() = default;
 
 void MetalDevice::init(const rhi::DeviceInitInfo& init_info) {
   device_ = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+  caps_.mesh_shaders =
+      device_->supportsFamily(MTL::GPUFamilyApple7) || device_->supportsFamily(MTL::GPUFamilyMac2);
 
   frames_in_flight_ = rhi::k_max_frames_in_flight;
 
@@ -336,43 +339,58 @@ MetalDevice::get_or_create_render_pipeline(rhi::Pipeline& pipeline,
 
   const rhi::PipelineDesc& desc = pipeline.desc;
 
-  NS::SharedPtr<MTL::RenderPipelineDescriptor> render_pipeline_desc =
-      NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
+  auto configure_attachments = [&renderpass_info](auto* pipeline_desc) {
+    for (uint32_t i = 0; i < renderpass_info.rt_count; ++i) {
+      auto* attachment = pipeline_desc->colorAttachments()->object(i);
+      attachment->setPixelFormat(to_metal_format(renderpass_info.rt_formats[i]));
+    }
 
-  if (desc.vertex_shader) {
-    auto* internal = to_internal(desc.vertex_shader);
-    render_pipeline_desc->setVertexFunction(internal->function.get());
-  }
-  if (desc.mesh_shader) {
-    auto* internal = to_internal(desc.mesh_shader);
-    render_pipeline_desc->setVertexFunction(internal->function.get());
-  }
-  if (desc.task_shader) {
-    auto* internal = to_internal(desc.task_shader);
-    render_pipeline_desc->setVertexFunction(internal->function.get());
-  }
-  if (desc.fragment_shader) {
-    auto* internal = to_internal(desc.fragment_shader);
-    render_pipeline_desc->setFragmentFunction(internal->function.get());
-  }
-
-  for (uint32_t i = 0; i < renderpass_info.rt_count; ++i) {
-    auto* attachment = render_pipeline_desc->colorAttachments()->object(i);
-    attachment->setPixelFormat(to_metal_format(renderpass_info.rt_formats[i]));
-  }
-
-  if (renderpass_info.ds_format != rhi::Format::Unknown) {
-    const MTL::PixelFormat ds = to_metal_format(renderpass_info.ds_format);
-    render_pipeline_desc->setDepthAttachmentPixelFormat(ds);
-  }
-
-  if (renderpass_info.sample_count > 1) {
-    render_pipeline_desc->setRasterSampleCount(renderpass_info.sample_count);
-  }
+    if (renderpass_info.ds_format != rhi::Format::Unknown) {
+      pipeline_desc->setDepthAttachmentPixelFormat(to_metal_format(renderpass_info.ds_format));
+    }
+    if (renderpass_info.sample_count > 1) {
+      pipeline_desc->setRasterSampleCount(renderpass_info.sample_count);
+    }
+  };
 
   NS::Error* error{};
-  NS::SharedPtr<MTL::RenderPipelineState> pso =
-      NS::TransferPtr(device_->newRenderPipelineState(render_pipeline_desc.get(), &error));
+  NS::SharedPtr<MTL::RenderPipelineState> pso;
+  if (desc.mesh_shader || desc.task_shader) {
+    if (!caps_.mesh_shaders || !desc.mesh_shader || desc.vertex_shader) {
+      LERROR("Invalid or unsupported Metal mesh pipeline description");
+      return nullptr;
+    }
+    auto mesh_pipeline_desc = NS::TransferPtr(MTL::MeshRenderPipelineDescriptor::alloc()->init());
+    auto* mesh_internal = to_internal(desc.mesh_shader);
+    mesh_pipeline_desc->setMeshFunction(mesh_internal->function.get());
+    if (desc.task_shader) {
+      auto* task_internal = to_internal(desc.task_shader);
+      mesh_pipeline_desc->setObjectFunction(task_internal->function.get());
+      mesh_pipeline_desc->setPayloadMemoryLength(sizeof(MeshletTaskPayload));
+      mesh_pipeline_desc->setMaxTotalThreadsPerObjectThreadgroup(32);
+      mesh_pipeline_desc->setMaxTotalThreadgroupsPerMeshGrid(MESHLET_TASK_GROUP_SIZE);
+    }
+    if (desc.fragment_shader) {
+      auto* fragment_internal = to_internal(desc.fragment_shader);
+      mesh_pipeline_desc->setFragmentFunction(fragment_internal->function.get());
+    }
+    mesh_pipeline_desc->setMaxTotalThreadsPerMeshThreadgroup(32);
+    configure_attachments(mesh_pipeline_desc.get());
+    pso = NS::TransferPtr(device_->newRenderPipelineState(
+        mesh_pipeline_desc.get(), MTL::PipelineOptionNone, nullptr, &error));
+  } else {
+    auto render_pipeline_desc = NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
+    if (desc.vertex_shader) {
+      auto* internal = to_internal(desc.vertex_shader);
+      render_pipeline_desc->setVertexFunction(internal->function.get());
+    }
+    if (desc.fragment_shader) {
+      auto* internal = to_internal(desc.fragment_shader);
+      render_pipeline_desc->setFragmentFunction(internal->function.get());
+    }
+    configure_attachments(render_pipeline_desc.get());
+    pso = NS::TransferPtr(device_->newRenderPipelineState(render_pipeline_desc.get(), &error));
+  }
   if (error) {
     auto* err_desc = error->localizedDescription();
     LERROR("{}", err_desc->utf8String());

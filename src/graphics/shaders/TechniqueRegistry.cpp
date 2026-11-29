@@ -13,6 +13,12 @@ constexpr ShaderTechniqueDesc::StageDesc k_comp_stage[] = {
     {.stage = rhi::ShaderType::Compute, .entry = "comp_main"},
 };
 
+constexpr ShaderTechniqueDesc::StageDesc k_meshlet_stages[] = {
+    {.stage = rhi::ShaderType::Task, .entry = "task_main"},
+    {.stage = rhi::ShaderType::Mesh, .entry = "mesh_main"},
+    {.stage = rhi::ShaderType::Fragment, .entry = "fs_main"},
+};
+
 constexpr ShaderTechniqueDesc k_techniques[] = {
     {
         .name = "basic_tri",
@@ -23,6 +29,11 @@ constexpr ShaderTechniqueDesc k_techniques[] = {
         .name = "basic",
         .path = "passes/basic",
         .stages = k_comp_stage,
+    },
+    {
+        .name = "meshlet",
+        .path = "passes/meshlet",
+        .stages = k_meshlet_stages,
     },
     {
         .name = "post_process",

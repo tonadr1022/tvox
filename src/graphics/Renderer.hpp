@@ -9,10 +9,10 @@
 #include "graphics/util/IndexAllocator.hpp"
 #include "graphics/util/UploadQueue.hpp"
 #include "instance_data_shared.h"
+#include "meshlet_pass_shared.h"
 
 #include <filesystem>
 #include <memory>
-#include <offsetAllocator.hpp>
 #include <optional>
 #include <string_view>
 
@@ -22,40 +22,9 @@ class Device;
 }
 
 struct DrawItem {
-  uint32_t model_idx;
-  uint32_t mesh_idx;
   uint32_t instance_data_idx;
-};
-
-template <typename T>
-class SubAllocatedBuffer {
-public:
-  SubAllocatedBuffer(rhi::Device& device, uint32_t capacity) : offset_allocator_(capacity) {
-    device.create_buffer(
-        rhi::BufferDesc{
-            .size = static_cast<size_t>(capacity * sizeof(T)),
-            .memory_type = rhi::MemoryType::GpuOnly,
-        },
-        buffer_);
-  }
-
-  T* gpu_ptr() {
-    return reinterpret_cast<T*>(buffer_.gpu_ptr);
-  }
-
-  OffsetAllocator::Allocation allocate(UploadQueue& upload_queue, std::span<T> data) {
-    FATAL_IF(data.empty(), "Cannot allocate an empty GPU data range");
-    auto allocation = offset_allocator_.allocate(data.size());
-    FATAL_IF(allocation.offset == OffsetAllocator::Allocation::NO_SPACE, "GPU data buffer is full");
-    upload_queue.upload_to_buffer(
-        buffer_, allocation.offset * sizeof(T),
-        std::span<std::byte>{reinterpret_cast<std::byte*>(data.data()), data.size_bytes()});
-    return allocation;
-  }
-
-private:
-  OffsetAllocator::Allocator offset_allocator_;
-  rhi::Buffer buffer_;
+  uint32_t first_index;
+  uint32_t index_count;
 };
 
 class Renderer {
@@ -91,10 +60,15 @@ private:
   rhi::TimelinePoint latest_completion_sema_;
   rhi::Shader basic_vs_;
   rhi::Shader basic_fs_;
+  rhi::Shader meshlet_task_shader_;
+  rhi::Shader meshlet_shader_;
+  rhi::Shader meshlet_fragment_shader_;
   rhi::Shader post_process_vs_;
   rhi::Shader post_process_fs_;
   rhi::Pipeline basic_;
+  rhi::Pipeline meshlet_pipeline_;
   rhi::Pipeline post_process_;
+  bool mesh_shaders_enabled_{};
   size_t frame_num_{};
   size_t frames_in_flight_{2};
 
@@ -106,9 +80,16 @@ private:
   IndexAllocator texture_descriptor_index_allocator_;
   std::vector<Model> models_;
   std::vector<DrawItem> draw_items_;
+  uint32_t meshlet_candidate_count_{};
 
-  std::optional<SubAllocatedBuffer<InstanceGPUData>> instance_data_buf_;
-  std::optional<SubAllocatedBuffer<MeshGPUData>> mesh_data_buf_;
-  std::optional<SubAllocatedBuffer<MaterialGPUData>> material_data_buf_;
+  rhi::Buffer vertices_buf_;
+  rhi::Buffer indices_buf_;
+  rhi::Buffer instance_data_buf_;
+  rhi::Buffer mesh_data_buf_;
+  rhi::Buffer material_data_buf_;
+  rhi::Buffer meshlet_data_buf_;
+  rhi::Buffer meshlet_vertices_buf_;
+  rhi::Buffer meshlet_triangles_buf_;
+  rhi::Buffer meshlet_candidates_buf_;
 };
 } // namespace gfx

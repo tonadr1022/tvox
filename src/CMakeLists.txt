@@ -47,6 +47,7 @@ target_link_libraries(${target_name} PRIVATE
   # TODO: do we really need this
   tvox_shader_compiler
   cgltf
+  meshoptimizer
   offsetAllocator
 )
 

@@ -10,6 +10,8 @@ struct InstanceGPUData {
 
 struct MeshGPUData {
   uint32_t material_id;
+  uint32_t meshlet_base;
+  uint32_t meshlet_count;
 };
 
 struct MaterialGPUData {

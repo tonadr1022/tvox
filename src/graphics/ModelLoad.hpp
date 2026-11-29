@@ -2,6 +2,7 @@
 
 #include "graphics/BindlessTexture.hpp"
 #include "graphics/util/IndexAllocator.hpp"
+#include "meshlet_shared.h"
 #include "vertex_shared.h"
 #include <filesystem>
 #include <glm/mat4x4.hpp>
@@ -19,6 +20,8 @@ struct Mesh {
   uint32_t index_offset_idx;
   uint32_t index_count;
   uint32_t material_idx;
+  uint32_t meshlet_base;
+  uint32_t meshlet_count;
 };
 
 struct ModelDraw {
@@ -35,10 +38,11 @@ struct Model {
   std::vector<uint32_t> indices;
   std::vector<ModelDraw> draws;
   std::vector<Mesh> meshes;
+  std::vector<MeshletGPUData> meshlets;
+  std::vector<uint32_t> meshlet_vertices;
+  std::vector<MeshletTriangle> meshlet_triangles;
   std::vector<Material> materials;
   std::vector<BindlessTexture> textures;
-  rhi::Buffer vert_buf;
-  rhi::Buffer index_buf;
 };
 
 class UploadQueue;

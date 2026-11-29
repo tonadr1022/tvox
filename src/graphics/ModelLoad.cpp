@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <meshoptimizer.h>
 
 namespace gfx {
 
@@ -159,6 +160,64 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     }
   }
 
+  constexpr size_t k_max_meshlet_vertices = 64;
+  constexpr size_t k_max_meshlet_triangles = 126;
+  for (Mesh& mesh : model.meshes) {
+    FATAL_IF(mesh.index_count % 3 != 0, "Mesh index count is not a triangle list");
+    mesh.meshlet_base = static_cast<uint32_t>(model.meshlets.size());
+    if (mesh.index_count == 0) {
+      continue;
+    }
+
+    const size_t max_meshlet_count = meshopt_buildMeshletsBound(
+        mesh.index_count, k_max_meshlet_vertices, k_max_meshlet_triangles);
+    std::vector<meshopt_Meshlet> built_meshlets(max_meshlet_count);
+    std::vector<uint32_t> built_vertices(max_meshlet_count * k_max_meshlet_vertices);
+    std::vector<uint8_t> built_triangles(max_meshlet_count * k_max_meshlet_triangles * 3);
+    const size_t meshlet_count = meshopt_buildMeshlets(
+        built_meshlets.data(), built_vertices.data(), built_triangles.data(),
+        indices.data() + mesh.index_offset_idx, mesh.index_count, &vertices.front().position.x,
+        vertices.size(), sizeof(Vertex), k_max_meshlet_vertices, k_max_meshlet_triangles, 0.25f);
+    FATAL_IF(meshlet_count == 0, "Meshoptimizer returned no meshlets for indexed geometry");
+
+    const meshopt_Meshlet& last_meshlet = built_meshlets[meshlet_count - 1];
+    built_vertices.resize(last_meshlet.vertex_offset + last_meshlet.vertex_count);
+    built_triangles.resize(last_meshlet.triangle_offset + last_meshlet.triangle_count * 3);
+    built_meshlets.resize(meshlet_count);
+    mesh.meshlet_count = static_cast<uint32_t>(meshlet_count);
+
+    for (const meshopt_Meshlet& built_meshlet : built_meshlets) {
+      meshopt_optimizeMeshlet(&built_vertices[built_meshlet.vertex_offset],
+                              &built_triangles[built_meshlet.triangle_offset],
+                              built_meshlet.triangle_count, built_meshlet.vertex_count);
+      const meshopt_Bounds bounds = meshopt_computeMeshletBounds(
+          &built_vertices[built_meshlet.vertex_offset],
+          &built_triangles[built_meshlet.triangle_offset], built_meshlet.triangle_count,
+          &vertices.front().position.x, vertices.size(), sizeof(Vertex));
+
+      MeshletGPUData& meshlet = model.meshlets.emplace_back(MeshletGPUData{
+          .vertex_offset = static_cast<uint32_t>(model.meshlet_vertices.size()),
+          .triangle_offset = static_cast<uint32_t>(model.meshlet_triangles.size()),
+          .vertex_count = built_meshlet.vertex_count,
+          .triangle_count = built_meshlet.triangle_count,
+          .center_radius = {bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius},
+      });
+      (void)meshlet;
+
+      model.meshlet_vertices.insert(
+          model.meshlet_vertices.end(), built_vertices.begin() + built_meshlet.vertex_offset,
+          built_vertices.begin() + built_meshlet.vertex_offset + built_meshlet.vertex_count);
+      for (size_t triangle_idx = 0; triangle_idx < built_meshlet.triangle_count; ++triangle_idx) {
+        const size_t triangle_offset = built_meshlet.triangle_offset + triangle_idx * 3;
+        model.meshlet_triangles.emplace_back(MeshletTriangle{
+            .x = built_triangles[triangle_offset],
+            .y = built_triangles[triangle_offset + 1],
+            .z = built_triangles[triangle_offset + 2],
+        });
+      }
+    }
+  }
+
   const cgltf_scene& scene = data->scenes[0];
   std::function<void(const cgltf_node&, const glm::mat4&)> process_node =
       [&](const cgltf_node& node, const glm::mat4& parent_transform) {
@@ -238,19 +297,6 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
   }
 
   cgltf_free(data);
-
-  device.create_buffer(
-      {.size = sizeof(Vertex) * vertices.size(), .memory_type = rhi::MemoryType::GpuOnly},
-      model.vert_buf);
-  device.create_buffer(
-      {.size = sizeof(uint32_t) * indices.size(), .memory_type = rhi::MemoryType::GpuOnly},
-      model.index_buf);
-  upload_queue.upload_to_buffer(
-      model.vert_buf, 0,
-      {reinterpret_cast<std::byte*>(vertices.data()), vertices.size() * sizeof(Vertex)});
-  upload_queue.upload_to_buffer(
-      model.index_buf, 0,
-      {reinterpret_cast<std::byte*>(indices.data()), indices.size() * sizeof(uint32_t)});
 
   return model;
 }

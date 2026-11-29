@@ -28,6 +28,7 @@ struct DeviceCaps {
   QueueIndices general_queue_indices;
   QueueIndices compute_only_queue_indices;
   QueueIndices copy_only_queue_indices;
+  bool mesh_shaders{};
 };
 
 class Device {
