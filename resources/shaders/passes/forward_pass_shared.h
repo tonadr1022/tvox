@@ -1,5 +1,6 @@
 #pragma once
 
+#include "instance_data_shared.h"
 #include "vertex_shared.h"
 
 struct ForwardRoot {
@@ -7,9 +8,5 @@ struct ForwardRoot {
   float* output_result;
   Vertex* vertices;
   uint32_t albedo_idx;
-  float padding0;
+  InstanceGPUData* instance_data;
 };
-
-#ifndef __SLANG__
-static_assert(sizeof(ForwardRoot) == 88);
-#endif

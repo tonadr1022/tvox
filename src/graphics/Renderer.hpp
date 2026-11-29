@@ -38,10 +38,16 @@ public:
         buffer_);
   }
 
+  T* gpu_ptr() {
+    return reinterpret_cast<T*>(buffer_.gpu_ptr);
+  }
+
   OffsetAllocator::Allocation allocate(UploadQueue& upload_queue, std::span<T> data) {
     size_t size_bytes = data.size_bytes();
     auto allocation = offset_allocator_.allocate(data.size());
-    upload_queue.upload_to_buffer(buffer_, allocation.offset * sizeof(T), data);
+    upload_queue.upload_to_buffer(
+        buffer_, allocation.offset * sizeof(T),
+        std::span<std::byte>{reinterpret_cast<std::byte*>(data.data()), data.size_bytes()});
     return allocation;
   }
 
@@ -100,6 +106,6 @@ private:
   IndexAllocator texture_descriptor_index_allocator_;
   std::vector<Model> models_;
   std::vector<ModelInstance> instances_;
-  SubAllocatedBuffer<InstanceGPUData> instance_data_buf_;
+  std::optional<SubAllocatedBuffer<InstanceGPUData>> instance_data_buf_;
 };
 } // namespace gfx

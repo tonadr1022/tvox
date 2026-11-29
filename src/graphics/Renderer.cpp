@@ -20,7 +20,6 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_video.h>
-#include <cstddef>
 
 namespace gfx {
 
@@ -52,6 +51,9 @@ void Renderer::init(const InitInfo& info) {
       .desired_compute_only_queue_count = 0,
       .desired_copy_only_queue_count = 1,
   });
+
+  instance_data_buf_.emplace(*device_, 1024ull * 10);
+
   upload_queue_.init(device_.get(), 64ull * 1024 * 1024, 3);
 
   texture_descriptor_index_allocator_.init(
@@ -86,6 +88,11 @@ void Renderer::init(const InitInfo& info) {
                  "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf"));
   instances_.emplace_back(ModelInstance{.position = {-2, 0, -2}});
   instances_.emplace_back(ModelInstance{});
+  InstanceGPUData instances[] = {
+      {{-2, 0, -2}},
+      {{0, 0, 0}},
+  };
+  instance_data_buf_->allocate(upload_queue_, instances);
 
   for (size_t i = 0; i < k_max_frames_in_flight; i++) {
     device_->create_buffer({.size = 1024ull * 1024, .memory_type = MemoryType::CpuVisible},
@@ -156,6 +163,7 @@ void Renderer::render() {
     };
     enc->begin_rendering(w, h, color_atts, &depth_att);
     enc->bind_pipeline(basic_);
+    size_t i = 0;
     for (const auto& instance : instances_) {
       auto& model = models_[instance.model_idx];
       for (const auto& node : model.nodes) {
@@ -166,14 +174,15 @@ void Renderer::render() {
         const auto& material = model.materials[mesh.material_idx];
         auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
         *forward_root_data.cpu = ForwardRoot{
-            .view_proj = glm::transpose(projection_matrix * view_matrix *
-                                        glm::translate(glm::mat4{1}, instance.position)),
+            .view_proj = glm::transpose(projection_matrix * view_matrix),
             .output_result = static_cast<float*>(test_gpu_allocation_buffer_.gpu_ptr),
             .vertices = reinterpret_cast<Vertex*>(model.vert_buf.gpu_ptr),
             .albedo_idx = material.albedo_idx,
+            .instance_data = instance_data_buf_->gpu_ptr() + i,
         };
         enc->draw_indexed(forward_root_data.gpu, model.indices.size(), model.index_buf);
       }
+      i++;
     }
     enc->end_rendering();
     enc->barrier(rhi::Stage::ColorOutput | rhi::Stage::DepthStencilTests,

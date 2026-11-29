@@ -13,7 +13,9 @@ struct VOut {
 VOut vs_main(uint vert_idx: SV_VertexID) {
   VOut output;
   Vertex vertex = g_root.vertices[vert_idx];
-  output.position = mul(g_root.view_proj, float4(vertex.position, 1.0));
+  InstanceGPUData* instance_data = g_root.instance_data;
+  float3 pos = vertex.position + instance_data.position;
+  output.position = mul(g_root.view_proj, float4(pos, 1.0));
   output.color = g_root.output_result[0];
   output.uv = vertex.uv;
 
