@@ -19,7 +19,6 @@
 #include <Metal/MTLSampler.hpp>
 #include <Metal/MTLTexture.hpp>
 #include <QuartzCore/CAMetalLayer.hpp>
-#include <array>
 #include <string>
 
 namespace gfx::metal {
@@ -433,38 +432,37 @@ void MetalDevice::end_cmd_encoder([[maybe_unused]] rhi::CmdEncoder* encoder) {
   mtl_enc->cmd_buf_->endCommandBuffer();
 }
 
-void MetalDevice::submit(std::span<rhi::CmdEncoder*> cmds,
+void MetalDevice::submit(rhi::CmdPool& pool, std::span<rhi::CmdEncoder*> cmds,
                          std::span<const rhi::TimelinePoint> waits,
                          rhi::TimelinePoint& timeline_point) {
-  std::array<std::vector<MTL4::CommandBuffer*>, k_max_queue_count> submit_cmd_buffers_per_queue;
+  auto* pool_internal = to_internal(pool);
+  const uint32_t queue_index = pool_internal->queue_index;
+  auto& queue = queues_[queue_index];
+  static std::vector<MTL4::CommandBuffer*> submit_cmd_buffers;
+  submit_cmd_buffers.clear();
+  submit_cmd_buffers.reserve(cmds.size());
   for (auto* enc : cmds) {
     auto* mtl_enc = reinterpret_cast<MetalCmdEncoder*>(enc);
-    uint32_t queue_index = mtl_enc->queue_index;
-    auto& queue = queues_[queue_index];
-    submit_cmd_buffers_per_queue[queue_index].emplace_back(mtl_enc->cmd_buf_.get());
+    ASSERT(mtl_enc->queue_index == queue_index);
+    submit_cmd_buffers.emplace_back(mtl_enc->cmd_buf_.get());
 
     for (auto& drawable : mtl_enc->presents_) {
       queue->wait(drawable.get());
     }
   }
 
-  for (size_t i = 0; i < k_max_queue_count; i++) {
-    auto& submit_cmd_buffers = submit_cmd_buffers_per_queue[i];
-    if (!submit_cmd_buffers.empty()) {
-      auto& queue = queues_[i];
-      for (const auto& wait : waits) {
-        auto* sema_internal_data = to_internal(wait.sema);
-        queue->wait(sema_internal_data->event.get(), wait.value);
-      }
-      queue->commit(submit_cmd_buffers.data(), submit_cmd_buffers.size());
-    }
+  for (const auto& wait : waits) {
+    auto* sema_internal_data = to_internal(wait.sema);
+    queue->wait(sema_internal_data->event.get(), wait.value);
+  }
+  if (!submit_cmd_buffers.empty()) {
+    queue->commit(submit_cmd_buffers.data(), submit_cmd_buffers.size());
   }
 
   for (auto* enc : cmds) {
     auto* mtl_enc = reinterpret_cast<MetalCmdEncoder*>(enc);
 
     for (auto& drawable : mtl_enc->presents_) {
-      auto& queue = queues_[mtl_enc->queue_index];
       queue->signalDrawable(drawable.get());
       drawable->present();
     }
@@ -472,9 +470,7 @@ void MetalDevice::submit(std::span<rhi::CmdEncoder*> cmds,
   }
 
   auto* timeline_sema_internal_data = to_internal(timeline_point.sema);
-  for (auto& queue : queues_) {
-    queue->signalEvent(timeline_sema_internal_data->event.get(), timeline_point.value);
-  }
+  queue->signalEvent(timeline_sema_internal_data->event.get(), timeline_point.value);
 }
 
 void MetalDevice::make_resident(MTL::Allocation* alloc) {
@@ -573,6 +569,12 @@ void MetalDevice::create_timeline_semaphore(rhi::TimelineSemaphore& sema) {
 void MetalDevice::wait_timeline_semaphore(rhi::TimelineSemaphore& sema, uint64_t value) {
   auto* internal_data = to_internal(sema);
   internal_data->event->waitUntilSignaledValue(value, UINT64_MAX);
+}
+
+bool MetalDevice::is_timeline_semaphore_signaled(const rhi::TimelineSemaphore& sema,
+                                                 uint64_t value) const {
+  auto* internal_data = to_internal(sema);
+  return internal_data->event->signaledValue() >= value;
 }
 
 } // namespace gfx::metal

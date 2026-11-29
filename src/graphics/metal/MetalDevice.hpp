@@ -11,6 +11,7 @@
 #include "graphics/rhi/Graphics.hpp"
 
 #include <Metal/Metal.hpp>
+#include <array>
 #include <string_view>
 #include <unordered_map>
 
@@ -47,6 +48,8 @@ public:
                           uint32_t index) override;
   void create_timeline_semaphore(rhi::TimelineSemaphore& sema) override;
   void wait_timeline_semaphore(rhi::TimelineSemaphore& sema, uint64_t value) override;
+  bool is_timeline_semaphore_signaled(const rhi::TimelineSemaphore& sema,
+                                      uint64_t value) const override;
 
   rhi::CmdEncoder* begin_cmd_encoder(rhi::CmdPool& pool) override;
   void end_cmd_encoder(rhi::CmdEncoder* encoder) override;
@@ -55,7 +58,8 @@ public:
     return device_.get();
   }
 
-  void submit(std::span<rhi::CmdEncoder*> cmds, std::span<const rhi::TimelinePoint> waits,
+  void submit(rhi::CmdPool& pool, std::span<rhi::CmdEncoder*> cmds,
+              std::span<const rhi::TimelinePoint> waits,
               rhi::TimelinePoint& timeline_point) override;
 
   MTL::RenderPipelineState*

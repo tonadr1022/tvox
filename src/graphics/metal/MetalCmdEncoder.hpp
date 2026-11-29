@@ -2,6 +2,7 @@
 
 // clang-format off
 #include <Metal/MTL4CommandAllocator.hpp>
+#include <flat_map>
 #include <type_traits> // IWYU pragma: keep
 #include <Foundation/NSSharedPtr.hpp>
 // clang-format on
@@ -12,6 +13,7 @@
 
 #include <Metal/MTL4ComputeCommandEncoder.hpp>
 #include <Metal/MTL4RenderCommandEncoder.hpp>
+#include <Metal/MTLDepthStencil.hpp>
 #include <Metal/MTLDrawable.hpp>
 #include <cstddef>
 
@@ -27,10 +29,11 @@ public:
                        rhi::RenderAttInfo* depth_att) override;
   void end_rendering() override;
   void bind_pipeline(rhi::Pipeline& pipeline) override;
+  void set_depth_stencil_state(const rhi::DepthStencilState& state) override;
 
   void draw(const void* root, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex,
             uint32_t first_instance) override;
-  void draw_indexed(const void* root, uint32_t index_count,
+  void draw_indexed(const void* root, uint32_t index_count, uint32_t first_index,
                     const rhi::Buffer& index_buffer) override;
   void dispatch(const void* root, uint32_t thread_groups_x, uint32_t thread_groups_y,
                 uint32_t thread_groups_z) override;
@@ -48,6 +51,29 @@ public:
   NS::SharedPtr<MTL4::ArgumentTable> arg_table_;
 
   gch::small_vector<NS::SharedPtr<MTL::Drawable>, 8> presents_;
+
+  struct DepthStencilStateArgs {
+    bool depth_test_enabled{true};
+    bool depth_write_enabled{true};
+    rhi::CompareOp depth_compare{rhi::CompareOp::Less};
+
+    constexpr uint64_t get_hash() const {
+      union Hasher {
+        struct {
+          uint8_t depth_test_enabled : 1;
+          uint8_t depth_write_enabled : 1;
+          uint8_t depth_compare : 8;
+        } bits;
+        uint64_t value;
+      } hasher = {};
+      hasher.bits.depth_test_enabled = depth_test_enabled;
+      hasher.bits.depth_write_enabled = depth_write_enabled;
+      hasher.bits.depth_compare = static_cast<uint8_t>(depth_compare);
+      return hasher.value;
+    }
+  };
+
+  std::flat_map<uint64_t, NS::SharedPtr<MTL::DepthStencilState>> depth_stencil_state_cache_;
 
   NS::SharedPtr<MTL4::CommandAllocator> cmd_allocator_;
   NS::SharedPtr<MTL4::CommandBuffer> cmd_buf_;

@@ -21,7 +21,6 @@ class Device;
 }
 
 struct ModelInstance {
-  glm::vec3 position;
   // TODO: better way to reference models
   uint32_t model_idx;
 };
@@ -70,8 +69,14 @@ public:
     std::filesystem::path shader_root;
     std::filesystem::path cache_root;
   };
+
+  struct CameraInfo {
+    glm::vec3 position;
+    glm::vec3 forward;
+  };
+
   void init(const InitInfo& info);
-  void render();
+  void render(const CameraInfo& camera);
 
 private:
   void reload_shaders();

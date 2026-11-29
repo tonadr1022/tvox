@@ -138,9 +138,9 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
         }
         cgltf_accessor_unpack_floats(pos_accessor, scratch.data(), 3 * pos_accessor->count);
         for (size_t i = 0; i < pos_accessor->count; i++) {
-          vertices[i].position.x = scratch[i * 3];
-          vertices[i].position.y = scratch[i * 3 + 1];
-          vertices[i].position.z = scratch[i * 3 + 2];
+          vertices[vertex_offset_idx + i].position.x = scratch[i * 3];
+          vertices[vertex_offset_idx + i].position.y = scratch[i * 3 + 1];
+          vertices[vertex_offset_idx + i].position.z = scratch[i * 3 + 2];
         }
       } else {
         continue;
@@ -156,8 +156,8 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
         cgltf_accessor_unpack_floats(tex_coord_accessor, scratch.data(),
                                      2 * tex_coord_accessor->count);
         for (size_t i = 0; i < tex_coord_accessor->count; i++) {
-          vertices[i].uv.x = scratch[i * 2];
-          vertices[i].uv.y = scratch[i * 2 + 1];
+          vertices[vertex_offset_idx + i].uv.x = scratch[i * 2];
+          vertices[vertex_offset_idx + i].uv.y = scratch[i * 2 + 1];
         }
       }
 
@@ -168,8 +168,12 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
         index_offset_idx = indices.size();
         index_count = index_accessor->count;
         indices.resize(indices.size() + index_accessor->count);
-        ASSERT(cgltf_accessor_unpack_indices(primitive.indices, indices.data(), sizeof(uint32_t),
+        ASSERT(cgltf_accessor_unpack_indices(primitive.indices, indices.data() + index_offset_idx,
+                                             sizeof(uint32_t),
                                              index_accessor->count) == index_accessor->count);
+        for (size_t i = 0; i < index_accessor->count; i++) {
+          indices[index_offset_idx + i] += vertex_offset_idx;
+        }
       }
 
       // TODO: default material

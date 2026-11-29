@@ -14,7 +14,7 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
   VOut output;
   Vertex vertex = g_root.vertices[vert_idx];
   InstanceGPUData* instance_data = g_root.instance_data;
-  float3 pos = vertex.position + instance_data.position;
+  float3 pos = instance_data.position + instance_data.scale * vertex.position;
   output.position = mul(g_root.view_proj, float4(pos, 1.0));
   output.color = g_root.output_result[0];
   output.uv = vertex.uv;

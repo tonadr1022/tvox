@@ -3,6 +3,7 @@
 #include "core/Assert.hpp"
 #include "wicked_engine/wiAllocator.h"
 
+#include <atomic>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <span>
@@ -342,6 +343,12 @@ enum class CompareOp : uint8_t {
   NotEqual,
   GreaterOrEqual,
   Always,
+};
+
+struct DepthStencilState {
+  bool depth_test_enabled{true};
+  bool depth_write_enabled{true};
+  CompareOp depth_compare{CompareOp::Less};
 };
 
 enum class PrimitiveTopology : uint8_t {

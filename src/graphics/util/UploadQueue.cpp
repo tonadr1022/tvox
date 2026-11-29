@@ -37,8 +37,8 @@ void UploadQueue::upload_to_texture(rhi::Texture& texture, const TextureUploadDe
   const auto* src_data = static_cast<const std::byte*>(desc.data);
   for (uint32_t y = 0; y < desc.src_size.y; y++) {
     // copy each row to the dst texture
-    auto curr_offset = batch->allocator.curr_offset();
     auto alloc = batch->allocator.allocate<std::byte>(desc.bytes_per_row);
+    const auto curr_offset = batch->allocator.curr_offset() - desc.bytes_per_row;
     memcpy(alloc.cpu, src_data + static_cast<size_t>(y) * desc.bytes_per_row, desc.bytes_per_row);
     enc->copy_texture_from_buffer(texture, 0, 0, batch->buffer, curr_offset, desc.bytes_per_row,
                                   glm::uvec3{desc.src_size.x, 1, 1}, glm::uvec3{0, y, 0});
@@ -72,8 +72,8 @@ void UploadQueue::upload_to_buffer(rhi::Buffer& buffer, uint32_t dst_offset,
   ASSERT(batch);
 
   auto* enc = device_->begin_cmd_encoder(cmd_pool_);
-  auto curr_offset = batch->allocator.curr_offset();
   auto alloc = batch->allocator.allocate<std::byte>(data.size());
+  const auto curr_offset = batch->allocator.curr_offset() - data.size_bytes();
   memcpy(alloc.cpu, data.data(), data.size());
   enc->copy_buffer_to_buffer(buffer, dst_offset, batch->buffer, curr_offset, data.size());
   device_->end_cmd_encoder(enc);
@@ -82,7 +82,7 @@ void UploadQueue::upload_to_buffer(rhi::Buffer& buffer, uint32_t dst_offset,
 
 rhi::TimelinePoint UploadQueue::flush() {
   timeline_.value++;
-  device_->submit(cmd_encoders_, {}, timeline_);
+  device_->submit(cmd_pool_, cmd_encoders_, {}, timeline_);
   cmd_encoders_.clear();
   return timeline_;
 }

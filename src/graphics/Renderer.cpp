@@ -13,6 +13,7 @@
 #include "graphics/rhi/ShaderType.hpp"
 #include "graphics/shaders/TechniqueRegistry.hpp"
 #include "post_process_shared.h"
+#include "util/StopWatch.hpp"
 #include "vertex_shared.h"
 #include <cstddef>
 #include <glm/mat4x4.hpp>
@@ -54,7 +55,7 @@ void Renderer::init(const InitInfo& info) {
 
   instance_data_buf_.emplace(*device_, 1024ull * 10);
 
-  upload_queue_.init(device_.get(), 64ull * 1024 * 1024, 3);
+  upload_queue_.init(device_.get(), 128ull * 1024 * 1024, 10);
 
   texture_descriptor_index_allocator_.init(
       512); // TODO: don't hardcode this. might need to make desc heap public
@@ -83,19 +84,21 @@ void Renderer::init(const InitInfo& info) {
     device_->create_cmd_pool(cmd_pool, 0);
   }
 
-  models_.emplace_back(
-      load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
-                 "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf"));
-  instances_.emplace_back(ModelInstance{.position = {-2, 0, -2}});
-  instances_.emplace_back(ModelInstance{});
+  {
+    StopwatchStdout sw{"loaded model in:"};
+    // models_.emplace_back(
+    //     load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
+    //                "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf"));
+    models_.emplace_back(load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
+                                    "/Users/tony/models3/Models/Sponza/glTF/Sponza.gltf"));
+  }
+  instances_.emplace_back();
   InstanceGPUData instances[] = {
-      {{-2, 0, -2}},
-      {{0, 0, 0}},
+      InstanceGPUData{.position = {0, 0, 0}, .scale = 0.01},
   };
-  instance_data_buf_->allocate(upload_queue_, instances);
-
+  const auto instance_allocation = instance_data_buf_->allocate(upload_queue_, instances);
   for (size_t i = 0; i < k_max_frames_in_flight; i++) {
-    device_->create_buffer({.size = 1024ull * 1024, .memory_type = MemoryType::CpuVisible},
+    device_->create_buffer({.size = 1024ull * 1024 * 10, .memory_type = MemoryType::CpuVisible},
                            frame_scratch_buffers_[i]);
     frame_allocators_[i].emplace(gpu_cpu_range(frame_scratch_buffers_[i]));
   }
@@ -104,7 +107,7 @@ void Renderer::init(const InitInfo& info) {
                          test_gpu_allocation_buffer_);
 }
 
-void Renderer::render() {
+void Renderer::render(const CameraInfo& camera) {
   if (latest_completion_sema_.value > frames_in_flight_) {
     device_->wait_timeline_semaphore(latest_completion_sema_.sema,
                                      latest_completion_sema_.value - frames_in_flight_ + 1);
@@ -133,8 +136,9 @@ void Renderer::render() {
 
   float aspect = static_cast<float>(w) / static_cast<float>(h);
 
-  glm::mat4 projection_matrix = glm::perspective(glm::radians(70.f), aspect, 0.1f, 500.f);
-  glm::mat4 view_matrix = glm::lookAt(glm::vec3{0, 5, 20}, glm::vec3{0, 0, 0}, glm::vec3{0, 1, 0});
+  glm::mat4 projection_matrix = glm::perspective(glm::radians(70.f), aspect, 0.1f, 2000.f);
+  glm::mat4 view_matrix =
+      glm::lookAt(camera.position, camera.position + camera.forward, glm::vec3{0, 1, 0});
 
   size_t frame_in_flight = frame_num_ % frames_in_flight_;
   auto& frame_allocator = frame_allocators_[frame_in_flight];
@@ -156,21 +160,22 @@ void Renderer::render() {
                rhi::Access::ShaderRead);
 
   {
-    auto depth_att = RenderAttInfo::depth_stencil_att({.tex = &depth_att_tex_}, LoadOp::DontCare);
+    auto depth_att = RenderAttInfo::depth_stencil_att({.tex = &depth_att_tex_}, LoadOp::Clear,
+                                                      {.depth_stencil = {.depth = 1.f}});
     RenderAttInfo color_atts[] = {
         RenderAttInfo::color_att({.tex = &color_att_tex_}, LoadOp::DontCare,
                                  {.color = glm::vec4{0.1, 0.2, 0.2, 1}}),
     };
     enc->begin_rendering(w, h, color_atts, &depth_att);
     enc->bind_pipeline(basic_);
-    size_t i = 0;
+    enc->set_depth_stencil_state({
+        .depth_test_enabled = true,
+        .depth_write_enabled = true,
+        .depth_compare = CompareOp::Less,
+    });
     for (const auto& instance : instances_) {
       auto& model = models_[instance.model_idx];
-      for (const auto& node : model.nodes) {
-        if (node.mesh_idx == k_invalid_index) {
-          continue;
-        }
-        const auto& mesh = model.meshes[node.mesh_idx];
+      for (const auto& mesh : model.meshes) {
         const auto& material = model.materials[mesh.material_idx];
         auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
         *forward_root_data.cpu = ForwardRoot{
@@ -178,11 +183,11 @@ void Renderer::render() {
             .output_result = static_cast<float*>(test_gpu_allocation_buffer_.gpu_ptr),
             .vertices = reinterpret_cast<Vertex*>(model.vert_buf.gpu_ptr),
             .albedo_idx = material.albedo_idx,
-            .instance_data = instance_data_buf_->gpu_ptr() + i,
+            .instance_data = instance_data_buf_->gpu_ptr(),
         };
-        enc->draw_indexed(forward_root_data.gpu, model.indices.size(), model.index_buf);
+        enc->draw_indexed(forward_root_data.gpu, mesh.index_count, mesh.index_offset_idx,
+                          model.index_buf);
       }
-      i++;
     }
     enc->end_rendering();
     enc->barrier(rhi::Stage::ColorOutput | rhi::Stage::DepthStencilTests,
@@ -211,7 +216,7 @@ void Renderer::render() {
   latest_completion_sema_.value++;
 
   const rhi::TimelinePoint waits[] = {upload_timeline_pt};
-  device_->submit(cmds, waits, latest_completion_sema_);
+  device_->submit(cmd_pools_[frame_in_flight], cmds, waits, latest_completion_sema_);
 }
 
 void Renderer::reload_shaders() {

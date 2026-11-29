@@ -47,7 +47,7 @@ ShaderToolVersions query_shader_tool_versions() {
   ShaderToolVersions versions;
 
   // Bump this when shader compiler options change so cached metallibs are rebuilt.
-  versions.slang_version = "v2-metal-debug-info";
+  versions.slang_version = "v3-metal-c-layout";
   versions.error_message = "";
 
   return versions;
@@ -83,6 +83,14 @@ void ShaderCompiler::init_if_needed() {
                   .kind = CompilerOptionValueKind::String,
                   .stringValue0 = "metal",
                   .stringValue1 = "-frecord-sources\n-gline-tables-only",
+              },
+      },
+      CompilerOptionEntry{
+          .name = CompilerOptionName::ForceCLayout,
+          .value =
+              {
+                  .kind = CompilerOptionValueKind::Int,
+                  .intValue0 = true,
               },
       },
   };

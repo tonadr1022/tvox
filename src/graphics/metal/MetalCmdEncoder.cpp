@@ -12,6 +12,7 @@
 #include <Metal/MTL4CommandEncoder.hpp>
 #include <Metal/MTL4RenderPass.hpp>
 #include <Metal/MTLCommandEncoder.hpp>
+#include <Metal/MTLDepthStencil.hpp>
 #include <Metal/MTLRenderCommandEncoder.hpp>
 #include <Metal/MTLRenderPass.hpp>
 #include <Metal/MTLTypes.hpp>
@@ -99,6 +100,29 @@ MTL::StoreAction to_metal(rhi::StoreOp store_op) {
     return MTL::StoreActionDontCare;
   }
 }
+
+MTL::CompareFunction to_metal(rhi::CompareOp compare) {
+  switch (compare) {
+  case rhi::CompareOp::Never:
+    return MTL::CompareFunctionNever;
+  case rhi::CompareOp::Less:
+    return MTL::CompareFunctionLess;
+  case rhi::CompareOp::Equal:
+    return MTL::CompareFunctionEqual;
+  case rhi::CompareOp::LessOrEqual:
+    return MTL::CompareFunctionLessEqual;
+  case rhi::CompareOp::Greater:
+    return MTL::CompareFunctionGreater;
+  case rhi::CompareOp::NotEqual:
+    return MTL::CompareFunctionNotEqual;
+  case rhi::CompareOp::GreaterOrEqual:
+    return MTL::CompareFunctionGreaterEqual;
+  case rhi::CompareOp::Always:
+    return MTL::CompareFunctionAlways;
+  }
+  return MTL::CompareFunctionAlways;
+}
+
 } // namespace
 
 MetalCmdEncoder::~MetalCmdEncoder() = default;
@@ -212,6 +236,27 @@ void MetalCmdEncoder::bind_pipeline(rhi::Pipeline& pipeline) {
   }
 }
 
+void MetalCmdEncoder::set_depth_stencil_state(const rhi::DepthStencilState& state) {
+  ASSERT(curr_render_encoder_);
+  DepthStencilStateArgs args{
+      .depth_test_enabled = state.depth_test_enabled,
+      .depth_write_enabled = state.depth_write_enabled,
+      .depth_compare = state.depth_compare,
+  };
+  auto hash = args.get_hash();
+  auto it = depth_stencil_state_cache_.find(hash);
+  if (it == depth_stencil_state_cache_.end()) {
+    auto desc = NS::TransferPtr(MTL::DepthStencilDescriptor::alloc()->init());
+    desc->setDepthCompareFunction(state.depth_test_enabled ? to_metal(state.depth_compare)
+                                                           : MTL::CompareFunctionAlways);
+    desc->setDepthWriteEnabled(state.depth_test_enabled && state.depth_write_enabled);
+    auto depth_state = NS::TransferPtr(device_->get_device()->newDepthStencilState(desc.get()));
+    FATAL_IF(!depth_state);
+    it = depth_stencil_state_cache_.emplace(hash, depth_state).first;
+  }
+  curr_render_encoder_->setDepthStencilState(it->second.get());
+}
+
 void MetalCmdEncoder::draw(const void* root, uint32_t vertex_count, uint32_t instance_count,
                            uint32_t first_vertex, uint32_t first_instance) {
   set_root(root);
@@ -219,13 +264,14 @@ void MetalCmdEncoder::draw(const void* root, uint32_t vertex_count, uint32_t ins
   curr_render_encoder_->drawPrimitives(MTL::PrimitiveType::PrimitiveTypeTriangle, first_vertex,
                                        vertex_count, instance_count, first_instance);
 }
-void MetalCmdEncoder::draw_indexed(const void* root, uint32_t index_count,
+void MetalCmdEncoder::draw_indexed(const void* root, uint32_t index_count, uint32_t first_index,
                                    const rhi::Buffer& index_buffer) {
   set_root(root);
   ASSERT(curr_render_encoder_);
   curr_render_encoder_->drawIndexedPrimitives(
       MTL::PrimitiveTypeTriangle, index_count, MTL::IndexTypeUInt32,
-      reinterpret_cast<MTL::GPUAddress>(index_buffer.gpu_ptr), index_buffer.desc.size);
+      reinterpret_cast<MTL::GPUAddress>(index_buffer.gpu_ptr) + first_index * sizeof(uint32_t),
+      index_count * sizeof(uint32_t));
 }
 
 void MetalCmdEncoder::dispatch(const void* root, uint32_t thread_groups_x, uint32_t thread_groups_y,

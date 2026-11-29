@@ -1,3 +1,4 @@
+#include "core/Logger.hpp"
 #include <chrono>
 
 class Stopwatch {
@@ -16,15 +17,26 @@ public:
   }
 
   size_t elapsed_milliseconds() const {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_time_)
-        .count();
+    return std::chrono::duration<double, std::milli>(Clock::now() - start_time_).count();
   }
 
   size_t elapsed_microseconds() const {
-    return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start_time_)
-        .count();
+    return std::chrono::duration<double, std::micro>(Clock::now() - start_time_).count();
   }
 
 private:
   Clock::time_point start_time_;
+};
+
+class StopwatchStdout : public Stopwatch {
+public:
+  explicit StopwatchStdout(const char* prefix) : prefix_(prefix) {
+  }
+
+  ~StopwatchStdout() {
+    LINFO("{} {}", prefix_, elapsed_milliseconds());
+  }
+
+private:
+  const char* prefix_;
 };

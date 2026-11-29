@@ -8,5 +8,4 @@ export MTL_SHADER_VALIDATION_GLOBAL_MEMORY=1
 set -euo pipefail
 
 cmake --build build/Debug
-# cmake --build build/DebugASan
 ./build/Debug/src/tvox "$@"

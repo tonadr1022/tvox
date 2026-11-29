@@ -13,10 +13,11 @@ public:
                                rhi::RenderAttInfo* depth_att) = 0;
   virtual void end_rendering() = 0;
   virtual void bind_pipeline(rhi::Pipeline& pipeline) = 0;
+  virtual void set_depth_stencil_state(const rhi::DepthStencilState& state) = 0;
 
   virtual void draw(const void* root, uint32_t vertex_count, uint32_t instance_count,
                     uint32_t first_vertex, uint32_t first_instance) = 0;
-  virtual void draw_indexed(const void* root, uint32_t index_count,
+  virtual void draw_indexed(const void* root, uint32_t index_count, uint32_t first_index,
                             const rhi::Buffer& index_buffer) = 0;
   virtual void dispatch(const void* root, uint32_t thread_groups_x, uint32_t thread_groups_y,
                         uint32_t thread_groups_z) = 0;
