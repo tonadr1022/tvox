@@ -111,6 +111,10 @@ private:
   IndexAllocator texture_descriptor_index_allocator_;
   std::vector<Model> models_;
   std::vector<ModelInstance> instances_;
+
+  std::optional<SubAllocatedBuffer<Vertex>> all_vertices_buf_;
   std::optional<SubAllocatedBuffer<InstanceGPUData>> instance_data_buf_;
+  std::optional<SubAllocatedBuffer<MeshGPUData>> mesh_data_buf_;
+  std::optional<SubAllocatedBuffer<MaterialGPUData>> material_data_buf_;
 };
 } // namespace gfx

@@ -12,9 +12,9 @@
 #include "graphics/rhi/Graphics.hpp"
 #include "graphics/rhi/ShaderType.hpp"
 #include "graphics/shaders/TechniqueRegistry.hpp"
+#include "instance_data_shared.h"
 #include "post_process_shared.h"
 #include "util/StopWatch.hpp"
-#include "vertex_shared.h"
 #include <cstddef>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -53,7 +53,10 @@ void Renderer::init(const InitInfo& info) {
       .desired_copy_only_queue_count = 1,
   });
 
-  instance_data_buf_.emplace(*device_, 1024ull * 10);
+  all_vertices_buf_.emplace(*device_, 1024 * 1024 * 10);
+  instance_data_buf_.emplace(*device_, 1024 * 10);
+  mesh_data_buf_.emplace(*device_, 1024 * 10);
+  material_data_buf_.emplace(*device_, 1024);
 
   upload_queue_.init(device_.get(), 128ull * 1024 * 1024, 10);
 
@@ -91,12 +94,40 @@ void Renderer::init(const InitInfo& info) {
     //                "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf"));
     models_.emplace_back(load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
                                     "/Users/tony/models3/Models/Sponza/glTF/Sponza.gltf"));
+    auto& model = models_.back();
+    {
+      std::vector<MeshGPUData> mesh_gpu_datas;
+      mesh_gpu_datas.reserve(model.meshes.size());
+      for (const auto& mesh : model.meshes) {
+        mesh_gpu_datas.emplace_back(MeshGPUData{.material_id = mesh.material_idx});
+      }
+
+      auto mesh_alloc = mesh_data_buf_->allocate(upload_queue_, mesh_gpu_datas);
+    }
+    {
+      std::vector<MaterialGPUData> material_gpu_datas;
+      material_gpu_datas.reserve(model.materials.size());
+      for (const auto& material : model.materials) {
+        material_gpu_datas.emplace_back(MaterialGPUData{.albedo_idx = material.albedo_idx});
+      }
+      auto material_alloc = material_data_buf_->allocate(upload_queue_, material_gpu_datas);
+    }
+
+    std::vector<InstanceGPUData> instance_gpu_datas;
+    for (const auto& node : model.nodes) {
+      if (node.mesh_idx == k_invalid_index) {
+        continue;
+      }
+      instance_gpu_datas.emplace_back(InstanceGPUData{
+          .position = node.position,
+          .scale = node.scale,
+          .mesh_id = node.mesh_idx,
+      });
+    }
+    const auto instance_allocation =
+        instance_data_buf_->allocate(upload_queue_, instance_gpu_datas);
   }
-  instances_.emplace_back();
-  InstanceGPUData instances[] = {
-      InstanceGPUData{.position = {0, 0, 0}, .scale = 0.01},
-  };
-  const auto instance_allocation = instance_data_buf_->allocate(upload_queue_, instances);
+
   for (size_t i = 0; i < k_max_frames_in_flight; i++) {
     device_->create_buffer({.size = 1024ull * 1024 * 10, .memory_type = MemoryType::CpuVisible},
                            frame_scratch_buffers_[i]);
@@ -173,18 +204,19 @@ void Renderer::render(const CameraInfo& camera) {
         .depth_write_enabled = true,
         .depth_compare = CompareOp::Less,
     });
+    auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
+    *forward_root_data.cpu = ForwardRoot{
+        .view_proj = glm::transpose(projection_matrix * view_matrix),
+        .output_result = static_cast<float*>(test_gpu_allocation_buffer_.gpu_ptr),
+        .vertices = all_vertices_buf_->gpu_ptr(),
+        .instance_data = instance_data_buf_->gpu_ptr(),
+        .mesh_data = mesh_data_buf_->gpu_ptr(),
+        .material_data = material_data_buf_->gpu_ptr(),
+    };
     for (const auto& instance : instances_) {
       auto& model = models_[instance.model_idx];
       for (const auto& mesh : model.meshes) {
         const auto& material = model.materials[mesh.material_idx];
-        auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
-        *forward_root_data.cpu = ForwardRoot{
-            .view_proj = glm::transpose(projection_matrix * view_matrix),
-            .output_result = static_cast<float*>(test_gpu_allocation_buffer_.gpu_ptr),
-            .vertices = reinterpret_cast<Vertex*>(model.vert_buf.gpu_ptr),
-            .albedo_idx = material.albedo_idx,
-            .instance_data = instance_data_buf_->gpu_ptr(),
-        };
         enc->draw_indexed(forward_root_data.gpu, mesh.index_count, mesh.index_offset_idx,
                           model.index_buf);
       }

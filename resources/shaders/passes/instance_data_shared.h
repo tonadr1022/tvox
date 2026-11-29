@@ -5,10 +5,17 @@
 struct InstanceGPUData {
   float3 position;
   float scale;
+  uint32_t mesh_id;
 };
 
-#if !defined(__SLANG__)
-static_assert(offsetof(InstanceGPUData, position) == 0);
-static_assert(offsetof(InstanceGPUData, scale) == 12);
-static_assert(sizeof(InstanceGPUData) == 16);
+struct MeshGPUData {
+  uint32_t material_id;
+};
+
+struct MaterialGPUData {
+  uint32_t albedo_idx;
+};
+
+#ifndef __SLANG__
+static_assert(sizeof(InstanceGPUData) == 20);
 #endif
