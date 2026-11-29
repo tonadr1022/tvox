@@ -4,8 +4,7 @@
 #include "graphics/util/IndexAllocator.hpp"
 #include "vertex_shared.h"
 #include <filesystem>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/vec3.hpp>
+#include <glm/mat4x4.hpp>
 #include <vector>
 
 namespace gfx {
@@ -13,8 +12,6 @@ namespace gfx {
 namespace rhi {
 class Device;
 }
-
-constexpr uint32_t k_invalid_index = UINT32_MAX;
 
 struct Mesh {
   uint32_t vertex_offset_idx;
@@ -24,14 +21,9 @@ struct Mesh {
   uint32_t material_idx;
 };
 
-// TODO:
-struct Node {
-  glm::vec3 position;
-  float scale;
-  glm::quat orientation;
-  uint32_t child_node_start_idx;
-  uint32_t child_node_count;
-  uint32_t mesh_idx{k_invalid_index};
+struct ModelDraw {
+  uint32_t mesh_idx{};
+  glm::mat4 transform{1.0f};
 };
 
 struct Material {
@@ -41,7 +33,7 @@ struct Material {
 struct Model {
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;
-  std::vector<Node> nodes;
+  std::vector<ModelDraw> draws;
   std::vector<Mesh> meshes;
   std::vector<Material> materials;
   std::vector<BindlessTexture> textures;

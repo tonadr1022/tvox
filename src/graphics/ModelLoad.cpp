@@ -4,13 +4,13 @@
 
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
-#define GLM_ENABLE_EXPERIMENTAL 1
-#include <glm/gtx/string_cast.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image/stb_image.h"
 
 #include <algorithm>
+#include <functional>
 
 namespace gfx {
 
@@ -86,40 +86,10 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     return model;
   }
 
-  const cgltf_scene& scene = data->scenes[0];
-  auto& nodes = model.nodes;
-  nodes.reserve(scene.nodes_count);
-
-  uint32_t primitives_processed{};
-
-  std::function<void(uint32_t)> process_node = [&](uint32_t node_i) {
-    const cgltf_node& node = data->nodes[node_i];
-    auto* mesh = node.mesh;
-    if (mesh) {
-      uint32_t child_node_count = mesh->primitives_count;
-      auto& new_node = nodes.emplace_back(Node{.child_node_count = child_node_count});
-      new_node.child_node_start_idx = nodes.size();
-      for (uint32_t primitive_i = 0; primitive_i < mesh->primitives_count; primitive_i++) {
-        nodes.emplace_back(Node{.mesh_idx = primitives_processed++});
-      }
-      auto& out_node = nodes.emplace_back();
-      out_node.mesh_idx = node.mesh - data->meshes;
-    }
-
-    for (size_t node_child_i = 0; node_child_i < node.children_count; node_child_i++) {
-      auto child_idx = node.children[node_child_i] - data->nodes;
-      process_node(child_idx);
-    }
-  };
-
-  for (size_t node_i = 0; node_i < scene.nodes_count; node_i++) {
-    process_node(node_i);
-  }
-
   std::vector<float> scratch;
   auto& vertices = model.vertices;
   auto& indices = model.indices;
-  size_t curr_vert_size{};
+  std::vector<std::vector<uint32_t>> primitive_indices_for_mesh(data->meshes_count);
   for (size_t mesh_i = 0; mesh_i < data->meshes_count; mesh_i++) {
     const auto& mesh = data->meshes[mesh_i];
     for (size_t primitive_i = 0; primitive_i < mesh.primitives_count; primitive_i++) {
@@ -185,7 +155,35 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
           .index_count = index_count,
           .material_idx = static_cast<uint32_t>(primitive.material - data->materials),
       });
+      primitive_indices_for_mesh[mesh_i].push_back(static_cast<uint32_t>(model.meshes.size() - 1));
     }
+  }
+
+  const cgltf_scene& scene = data->scenes[0];
+  std::function<void(const cgltf_node&, const glm::mat4&)> process_node =
+      [&](const cgltf_node& node, const glm::mat4& parent_transform) {
+        float local_transform_values[16];
+        cgltf_node_transform_local(&node, local_transform_values);
+        const glm::mat4 local_transform = glm::make_mat4(local_transform_values);
+        const glm::mat4 world_transform = parent_transform * local_transform;
+
+        if (node.mesh) {
+          const size_t mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
+          for (const uint32_t primitive_idx : primitive_indices_for_mesh[mesh_idx]) {
+            model.draws.emplace_back(ModelDraw{
+                .mesh_idx = primitive_idx,
+                .transform = world_transform,
+            });
+          }
+        }
+
+        for (size_t child_idx = 0; child_idx < node.children_count; ++child_idx) {
+          process_node(*node.children[child_idx], world_transform);
+        }
+      };
+
+  for (size_t node_idx = 0; node_idx < scene.nodes_count; ++node_idx) {
+    process_node(*scene.nodes[node_idx], glm::mat4{1.0f});
   }
 
   for (size_t image_i = 0; image_i < data->images_count; image_i++) {

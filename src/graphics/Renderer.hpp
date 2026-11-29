@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Assert.hpp"
 #include "graphics/BindlessTexture.hpp"
 #include "graphics/ModelLoad.hpp"
 #include "graphics/rhi/Graphics.hpp"
@@ -20,9 +21,10 @@ namespace rhi {
 class Device;
 }
 
-struct ModelInstance {
-  // TODO: better way to reference models
+struct DrawItem {
   uint32_t model_idx;
+  uint32_t mesh_idx;
+  uint32_t instance_data_idx;
 };
 
 template <typename T>
@@ -42,8 +44,9 @@ public:
   }
 
   OffsetAllocator::Allocation allocate(UploadQueue& upload_queue, std::span<T> data) {
-    size_t size_bytes = data.size_bytes();
+    FATAL_IF(data.empty(), "Cannot allocate an empty GPU data range");
     auto allocation = offset_allocator_.allocate(data.size());
+    FATAL_IF(allocation.offset == OffsetAllocator::Allocation::NO_SPACE, "GPU data buffer is full");
     upload_queue.upload_to_buffer(
         buffer_, allocation.offset * sizeof(T),
         std::span<std::byte>{reinterpret_cast<std::byte*>(data.data()), data.size_bytes()});
@@ -53,11 +56,6 @@ public:
 private:
   OffsetAllocator::Allocator offset_allocator_;
   rhi::Buffer buffer_;
-};
-
-struct ModelGpuManager {
-  OffsetAllocator::Allocator instance_data_index_allocator{1024};
-  rhi::Buffer instance_data_buf;
 };
 
 class Renderer {
@@ -93,12 +91,10 @@ private:
   rhi::TimelinePoint latest_completion_sema_;
   rhi::Shader basic_vs_;
   rhi::Shader basic_fs_;
-  rhi::Shader basic_cs_;
   rhi::Shader post_process_vs_;
   rhi::Shader post_process_fs_;
   rhi::Pipeline basic_;
   rhi::Pipeline post_process_;
-  rhi::Pipeline basic_comp_pso_;
   size_t frame_num_{};
   size_t frames_in_flight_{2};
 
@@ -106,13 +102,11 @@ private:
   BindlessTexture depth_att_tex_;
   rhi::Buffer frame_scratch_buffers_[2];
   std::optional<BumpAllocator> frame_allocators_[2];
-  rhi::Buffer test_gpu_allocation_buffer_;
   rhi::CmdPool cmd_pools_[rhi::k_max_frames_in_flight];
   IndexAllocator texture_descriptor_index_allocator_;
   std::vector<Model> models_;
-  std::vector<ModelInstance> instances_;
+  std::vector<DrawItem> draw_items_;
 
-  std::optional<SubAllocatedBuffer<Vertex>> all_vertices_buf_;
   std::optional<SubAllocatedBuffer<InstanceGPUData>> instance_data_buf_;
   std::optional<SubAllocatedBuffer<MeshGPUData>> mesh_data_buf_;
   std::optional<SubAllocatedBuffer<MaterialGPUData>> material_data_buf_;

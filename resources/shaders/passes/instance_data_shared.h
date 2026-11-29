@@ -3,9 +3,9 @@
 #include "shader_defines.h"
 
 struct InstanceGPUData {
-  float3 position;
-  float scale;
+  float4x4 transform;
   uint32_t mesh_id;
+  uint32_t padding[3];
 };
 
 struct MeshGPUData {
@@ -17,5 +17,6 @@ struct MaterialGPUData {
 };
 
 #ifndef __SLANG__
-static_assert(sizeof(InstanceGPUData) == 20);
+static_assert(sizeof(InstanceGPUData) == 80);
+static_assert(offsetof(InstanceGPUData, mesh_id) == 64);
 #endif
