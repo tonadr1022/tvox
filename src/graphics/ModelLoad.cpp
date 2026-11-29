@@ -79,66 +79,103 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     return model;
   }
 
+  if (data->scenes_count == 0) {
+    LERROR("no scenes in model");
+    return model;
+  }
+
+  const cgltf_scene& scene = data->scenes[0];
+  auto& nodes = model.nodes;
+  nodes.reserve(scene.nodes_count);
+
+  uint32_t primitives_processed{};
+
+  std::function<void(uint32_t)> process_node = [&](uint32_t node_i) {
+    const cgltf_node& node = data->nodes[node_i];
+    auto* mesh = node.mesh;
+    if (mesh) {
+      uint32_t child_node_count = mesh->primitives_count;
+      auto& new_node = nodes.emplace_back(Node{.child_node_count = child_node_count});
+      new_node.child_node_start_idx = nodes.size();
+      for (uint32_t primitive_i = 0; primitive_i < mesh->primitives_count; primitive_i++) {
+        nodes.emplace_back(Node{.mesh_idx = primitives_processed++});
+      }
+      auto& out_node = nodes.emplace_back();
+      out_node.mesh_idx = node.mesh - data->meshes;
+    }
+
+    for (size_t node_child_i = 0; node_child_i < node.children_count; node_child_i++) {
+      auto child_idx = node.children[node_child_i] - data->nodes;
+      process_node(child_idx);
+    }
+  };
+
+  for (size_t node_i = 0; node_i < scene.nodes_count; node_i++) {
+    process_node(node_i);
+  }
+
   std::vector<float> scratch;
+  auto& vertices = model.vertices;
+  auto& indices = model.indices;
+  size_t curr_vert_size{};
   for (size_t mesh_i = 0; mesh_i < data->meshes_count; mesh_i++) {
     const auto& mesh = data->meshes[mesh_i];
     for (size_t primitive_i = 0; primitive_i < mesh.primitives_count; primitive_i++) {
       const auto& primitive = mesh.primitives[primitive_i];
-      std::vector<Vertex> vertices;
-      for (size_t attribute_i = 0; attribute_i < primitive.attributes_count; attribute_i++) {
-        const auto& attribute = primitive.attributes[attribute_i];
-        const auto& accessor = attribute.data;
-        scratch.resize(accessor->count * 4);
-        size_t components_per_element = cgltf_num_components(accessor->type);
-        size_t element_count = accessor->count;
-        if (vertices.empty()) {
-          vertices.resize(element_count);
-        } else {
-          ASSERT(element_count == vertices.size());
-        }
-        size_t total_comopnents = components_per_element * element_count;
-        switch (attribute.type) {
-        case cgltf_attribute_type_position: {
-          ASSERT(cgltf_accessor_unpack_floats(accessor, scratch.data(), total_comopnents) ==
-                 total_comopnents);
-          ASSERT(components_per_element == 3);
-          for (size_t i = 0; i < element_count; i++) {
-            vertices[i].position.x = scratch[i * 3];
-            vertices[i].position.y = scratch[i * 3 + 1];
-            vertices[i].position.z = scratch[i * 3 + 2];
-          }
-          break;
-        }
-        case cgltf_attribute_type_texcoord: {
-          ASSERT(cgltf_accessor_unpack_floats(accessor, scratch.data(), total_comopnents) ==
-                 total_comopnents);
-          for (size_t i = 0; i < element_count; i++) {
-            vertices[i].uv.x = scratch[i * 2];
-            vertices[i].uv.y = scratch[i * 2 + 1];
-          }
-          break;
-        }
+      uint32_t vertex_count{};
+      uint32_t vertex_offset_idx = vertices.size();
 
-        case cgltf_attribute_type_invalid:
-        case cgltf_attribute_type_normal:
-        case cgltf_attribute_type_tangent:
-        case cgltf_attribute_type_color:
-        case cgltf_attribute_type_joints:
-        case cgltf_attribute_type_weights:
-        case cgltf_attribute_type_custom:
-        case cgltf_attribute_type_max_enum:
-          break;
+      const cgltf_accessor* pos_accessor =
+          cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
+      if (pos_accessor) {
+        vertex_count = pos_accessor->count;
+        vertices.resize(vertices.size() + pos_accessor->count);
+        scratch.resize(pos_accessor->count * 4);
+        if (cgltf_num_components(pos_accessor->type) != 3) {
+          continue;
+        }
+        cgltf_accessor_unpack_floats(pos_accessor, scratch.data(), 3 * pos_accessor->count);
+        for (size_t i = 0; i < pos_accessor->count; i++) {
+          vertices[i].position.x = scratch[i * 3];
+          vertices[i].position.y = scratch[i * 3 + 1];
+          vertices[i].position.z = scratch[i * 3 + 2];
+        }
+      } else {
+        continue;
+      }
+
+      const cgltf_accessor* tex_coord_accessor =
+          cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0);
+      if (tex_coord_accessor) {
+
+        if (cgltf_num_components(tex_coord_accessor->type) != 2) {
+          continue;
+        }
+        cgltf_accessor_unpack_floats(tex_coord_accessor, scratch.data(),
+                                     2 * tex_coord_accessor->count);
+        for (size_t i = 0; i < tex_coord_accessor->count; i++) {
+          vertices[i].uv.x = scratch[i * 2];
+          vertices[i].uv.y = scratch[i * 2 + 1];
         }
       }
 
-      for (auto v : vertices) {
-        model.vertices.emplace_back(v);
+      const auto* index_accessor = primitive.indices;
+      uint32_t index_offset_idx{};
+      uint32_t index_count{};
+      if (index_accessor) {
+        index_offset_idx = indices.size();
+        index_count = index_accessor->count;
+        indices.resize(indices.size() + index_accessor->count);
+        ASSERT(cgltf_accessor_unpack_indices(primitive.indices, indices.data(), sizeof(uint32_t),
+                                             index_accessor->count) == index_accessor->count);
       }
-      const auto& index_accessor = primitive.indices;
-      std::vector<uint32_t> indices(index_accessor->count);
-      ASSERT(cgltf_accessor_unpack_indices(primitive.indices, indices.data(), sizeof(uint32_t),
-                                           index_accessor->count) == index_accessor->count);
-      model.indices = indices;
+
+      model.meshes.emplace_back(Mesh{
+          .vertex_offset_idx = vertex_offset_idx,
+          .vertex_count = vertex_count,
+          .index_offset_idx = index_offset_idx,
+          .index_count = index_count,
+      });
     }
   }
 

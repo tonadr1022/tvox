@@ -85,11 +85,13 @@ void MetalDevice::init(const rhi::DeviceInitInfo& init_info) {
     queues_.emplace_back(NS::TransferPtr(device_->newMTL4CommandQueue()));
     caps_.general_queue_indices.push_back(queue_index);
   }
+
   for (uint32_t i = 0; i < init_info.desired_compute_only_queue_count; i++) {
     auto queue_index = queues_.size();
     queues_.emplace_back(NS::TransferPtr(device_->newMTL4CommandQueue()));
     caps_.general_queue_indices.push_back(queue_index);
   }
+
   for (uint32_t i = 0; i < init_info.desired_copy_only_queue_count; i++) {
     auto queue_index = queues_.size();
     queues_.emplace_back(NS::TransferPtr(device_->newMTL4CommandQueue()));
@@ -98,7 +100,7 @@ void MetalDevice::init(const rhi::DeviceInitInfo& init_info) {
 
   NS::Error* error{};
   auto residency_set_descriptor = NS::TransferPtr(MTL::ResidencySetDescriptor::alloc()->init());
-  residency_set_descriptor->setInitialCapacity(256);
+  residency_set_descriptor->setInitialCapacity(512);
   residency_set_descriptor->setLabel(make_ns_string("main_residency_set").get());
 
   main_residency_set_ =
