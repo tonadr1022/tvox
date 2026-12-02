@@ -7,5 +7,5 @@ export MTL_HUD_ENABLED=1
 export MTL_SHADER_VALIDATION_GLOBAL_MEMORY=1
 set -euo pipefail
 
-cmake --build build/Debug
-./build/Debug/src/tvox "$@"
+cmake --build build/Release
+./build/Release/src/tvox "$@"
