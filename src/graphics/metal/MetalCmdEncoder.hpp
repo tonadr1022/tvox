@@ -30,6 +30,7 @@ public:
   void end_rendering() override;
   void bind_pipeline(rhi::Pipeline& pipeline) override;
   void set_depth_stencil_state(const rhi::DepthStencilState& state) override;
+  void set_scissor(glm::uvec2 origin, glm::uvec2 size) override;
 
   void draw(const void* root, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex,
             uint32_t first_instance) override;

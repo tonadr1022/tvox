@@ -12,7 +12,8 @@
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 
-App::App() : window_(create_window()) {
+App::App(bool mesh_shaders_enabled)
+    : window_(create_window()), mesh_shaders_enabled_(mesh_shaders_enabled) {
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     LINFO("failed to initialize SDL: {}", SDL_GetError());
     std::exit(1);
@@ -31,6 +32,7 @@ App::App() : window_(create_window()) {
       .window = window_.get_window(),
       .shader_root = resources_root / "shaders",
       .cache_root = resources_root / "shader_cache",
+      .enable_mesh_shaders = mesh_shaders_enabled_,
   });
 }
 
@@ -47,6 +49,7 @@ void App::run(std::optional<uint64_t> max_frames) {
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
+      renderer_.process_debug_ui_event(event);
       switch (event.type) {
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
       case SDL_EVENT_QUIT: {
@@ -54,7 +57,7 @@ void App::run(std::optional<uint64_t> max_frames) {
         continue;
       }
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (event.button.button == SDL_BUTTON_RIGHT) {
+        if (event.button.button == SDL_BUTTON_RIGHT && !renderer_.debug_ui_wants_mouse()) {
           mouse_look = true;
           SDL_SetWindowRelativeMouseMode(window_.get_window(), true);
         }
@@ -87,16 +90,16 @@ void App::run(std::optional<uint64_t> max_frames) {
                             std::sin(yaw_radians) * std::cos(pitch_radians)};
     const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3{0, 1, 0}));
     glm::vec3 offset{};
-    if (keys[SDL_SCANCODE_W]) {
+    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_W]) {
       offset += forward;
     }
-    if (keys[SDL_SCANCODE_S]) {
+    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_S]) {
       offset -= forward;
     }
-    if (keys[SDL_SCANCODE_A]) {
+    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_A]) {
       offset -= right;
     }
-    if (keys[SDL_SCANCODE_D]) {
+    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_D]) {
       offset += right;
     }
 
@@ -112,6 +115,7 @@ void App::run(std::optional<uint64_t> max_frames) {
 }
 
 void App::shutdown() {
+  renderer_.shutdown_debug_ui();
   window_.shutdown();
   SDL_Quit();
 }

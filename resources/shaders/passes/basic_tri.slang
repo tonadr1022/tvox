@@ -10,7 +10,7 @@ struct VOut {
 };
 
 [shader("vertex")]
-VOut vs_main(uint vert_idx : SV_VertexID) {
+VOut vs_main(uint vert_idx: SV_VertexID) {
   VOut output;
   Vertex vertex = g_root.vertices[vert_idx];
   InstanceGPUData instance = g_root.instance_data[g_root.instance_id];

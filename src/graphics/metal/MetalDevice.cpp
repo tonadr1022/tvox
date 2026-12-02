@@ -339,10 +339,19 @@ MetalDevice::get_or_create_render_pipeline(rhi::Pipeline& pipeline,
 
   const rhi::PipelineDesc& desc = pipeline.desc;
 
-  auto configure_attachments = [&renderpass_info](auto* pipeline_desc) {
+  auto configure_attachments = [&renderpass_info, &desc](auto* pipeline_desc) {
     for (uint32_t i = 0; i < renderpass_info.rt_count; ++i) {
       auto* attachment = pipeline_desc->colorAttachments()->object(i);
       attachment->setPixelFormat(to_metal_format(renderpass_info.rt_formats[i]));
+      if (desc.blend_mode == rhi::BlendMode::Alpha) {
+        attachment->setBlendingEnabled(true);
+        attachment->setSourceRGBBlendFactor(MTL::BlendFactorSourceAlpha);
+        attachment->setDestinationRGBBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+        attachment->setRgbBlendOperation(MTL::BlendOperationAdd);
+        attachment->setSourceAlphaBlendFactor(MTL::BlendFactorOne);
+        attachment->setDestinationAlphaBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+        attachment->setAlphaBlendOperation(MTL::BlendOperationAdd);
+      }
     }
 
     if (renderpass_info.ds_format != rhi::Format::Unknown) {

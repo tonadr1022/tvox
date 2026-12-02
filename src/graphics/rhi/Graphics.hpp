@@ -177,11 +177,14 @@ struct Shader {
   ShaderDesc desc{};
 };
 
+enum class BlendMode : uint8_t { Disabled, Alpha };
+
 struct PipelineDesc {
   Shader* vertex_shader{};
   Shader* mesh_shader{};
   Shader* task_shader{};
   Shader* fragment_shader{};
+  BlendMode blend_mode{BlendMode::Disabled};
 };
 
 struct Pipeline {

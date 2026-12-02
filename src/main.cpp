@@ -9,8 +9,15 @@
 #include <string_view>
 
 namespace {
-std::expected<std::optional<uint64_t>, std::string> parse_args(int argc, char** argv) {
+struct Options {
   std::optional<uint64_t> frame_limit;
+  bool mesh_shaders_enabled{true};
+};
+
+std::expected<Options, std::string> parse_args(int argc, char** argv) {
+  Options options;
+  std::optional<uint64_t> frame_limit;
+  bool mesh_shader_option_seen{};
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg{argv[i]};
     constexpr std::string_view option{"--frames"};
@@ -23,8 +30,22 @@ std::expected<std::optional<uint64_t>, std::string> parse_args(int argc, char** 
       value = argv[i];
     } else if (arg.starts_with("--frames=")) {
       value = arg.substr(option.size() + 1);
+    } else if (arg == "--mesh-shaders" || arg == "--mesh-shaders=on") {
+      if (mesh_shader_option_seen) {
+        return std::unexpected{"--mesh-shaders may only be specified once"};
+      }
+      options.mesh_shaders_enabled = true;
+      mesh_shader_option_seen = true;
+      continue;
+    } else if (arg == "--no-mesh-shaders" || arg == "--mesh-shaders=off") {
+      if (mesh_shader_option_seen) {
+        return std::unexpected{"--mesh-shaders may only be specified once"};
+      }
+      options.mesh_shaders_enabled = false;
+      mesh_shader_option_seen = true;
+      continue;
     } else {
-      return std::unexpected{"usage: tvox [--frames count]"};
+      return std::unexpected{"usage: tvox [--frames count] [--mesh-shaders[=on|off]]"};
     }
 
     uint64_t frames{};
@@ -37,7 +58,8 @@ std::expected<std::optional<uint64_t>, std::string> parse_args(int argc, char** 
     }
     frame_limit = frames;
   }
-  return frame_limit;
+  options.frame_limit = frame_limit;
+  return options;
 }
 } // namespace
 
@@ -48,6 +70,6 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  App app;
-  app.run(*args);
+  App app{args->mesh_shaders_enabled};
+  app.run(args->frame_limit);
 }

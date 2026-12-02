@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/rhi/Graphics.hpp"
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 namespace gfx::rhi {
@@ -14,6 +15,7 @@ public:
   virtual void end_rendering() = 0;
   virtual void bind_pipeline(rhi::Pipeline& pipeline) = 0;
   virtual void set_depth_stencil_state(const rhi::DepthStencilState& state) = 0;
+  virtual void set_scissor(glm::uvec2 origin, glm::uvec2 size) = 0;
 
   virtual void draw(const void* root, uint32_t vertex_count, uint32_t instance_count,
                     uint32_t first_vertex, uint32_t first_instance) = 0;

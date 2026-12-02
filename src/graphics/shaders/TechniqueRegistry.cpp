@@ -19,6 +19,11 @@ constexpr ShaderTechniqueDesc::StageDesc k_meshlet_stages[] = {
     {.stage = rhi::ShaderType::Fragment, .entry = "fs_main"},
 };
 
+constexpr ShaderTechniqueDesc::StageDesc k_imgui_stages[] = {
+    {.stage = rhi::ShaderType::Vertex, .entry = "vs_main"},
+    {.stage = rhi::ShaderType::Fragment, .entry = "fs_main"},
+};
+
 constexpr ShaderTechniqueDesc k_techniques[] = {
     {
         .name = "basic_tri",
@@ -34,6 +39,11 @@ constexpr ShaderTechniqueDesc k_techniques[] = {
         .name = "meshlet",
         .path = "passes/meshlet",
         .stages = k_meshlet_stages,
+    },
+    {
+        .name = "imgui",
+        .path = "passes/imgui",
+        .stages = k_imgui_stages,
     },
     {
         .name = "post_process",

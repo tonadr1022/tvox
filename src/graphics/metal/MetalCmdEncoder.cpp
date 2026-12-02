@@ -257,6 +257,11 @@ void MetalCmdEncoder::set_depth_stencil_state(const rhi::DepthStencilState& stat
   curr_render_encoder_->setDepthStencilState(it->second.get());
 }
 
+void MetalCmdEncoder::set_scissor(glm::uvec2 origin, glm::uvec2 size) {
+  ASSERT(curr_render_encoder_);
+  curr_render_encoder_->setScissorRect(MTL::ScissorRect{origin.x, origin.y, size.x, size.y});
+}
+
 void MetalCmdEncoder::draw(const void* root, uint32_t vertex_count, uint32_t instance_count,
                            uint32_t first_vertex, uint32_t first_instance) {
   set_root(root);

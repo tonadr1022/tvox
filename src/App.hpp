@@ -8,11 +8,12 @@
 
 class App {
 public:
-  App();
+  explicit App(bool mesh_shaders_enabled = true);
   void run(std::optional<uint64_t> max_frames = std::nullopt);
   void shutdown();
 
 private:
   Window window_;
   gfx::Renderer renderer_;
+  bool mesh_shaders_enabled_{};
 };

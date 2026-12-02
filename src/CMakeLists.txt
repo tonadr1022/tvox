@@ -22,6 +22,8 @@ add_executable(${target_name}
   App.cpp
   platform/Window.cpp
   graphics/Renderer.cpp
+  graphics/debug/DebugUI.cpp
+  graphics/debug/ImGuiRenderer.cpp
   graphics/ModelLoad.cpp
   graphics/util/UploadQueue.cpp
   graphics/rhi/Device.cpp
@@ -49,6 +51,7 @@ target_link_libraries(${target_name} PRIVATE
   cgltf
   meshoptimizer
   offsetAllocator
+  imgui
 )
 
 target_include_directories(${target_name} PRIVATE
