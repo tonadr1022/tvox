@@ -2,6 +2,7 @@ add_subdirectory(SDL)
 add_subdirectory(metal-cpp)
 add_subdirectory(glm)
 add_subdirectory(OffsetAllocator)
+add_subdirectory(meshoptimizer EXCLUDE_FROM_ALL)
 
 add_library(imgui STATIC
   imgui/imgui.cpp
@@ -12,12 +13,6 @@ add_library(imgui STATIC
 )
 target_include_directories(imgui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/imgui)
 target_link_libraries(imgui PUBLIC SDL3::SDL3)
-
-add_library(meshoptimizer STATIC
-  meshoptimizer/src/allocator.cpp
-  meshoptimizer/src/clusterizer.cpp
-)
-target_include_directories(meshoptimizer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/meshoptimizer/src)
 
 add_library(cgltf INTERFACE)
 target_include_directories(cgltf INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cgltf)

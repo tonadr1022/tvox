@@ -16,3 +16,6 @@
 [submodule "third_party/OffsetAllocator"]
 	path = third_party/OffsetAllocator
 	url = https://github.com/tonadr1022/OffsetAllocator.git
+[submodule "third_party/meshoptimizer"]
+	path = third_party/meshoptimizer
+	url = https://github.com/zeux/meshoptimizer.git
