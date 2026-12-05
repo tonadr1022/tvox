@@ -14,6 +14,7 @@
 #include "instance_data_shared.h"
 #include "post_process_shared.h"
 #include "util/StopWatch.hpp"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <glm/mat4x4.hpp>
@@ -54,8 +55,9 @@ std::array<glm::vec4, 6> make_frustum_planes(const glm::mat4& view_projection) {
   const glm::vec4 row1 = row(1);
   const glm::vec4 row2 = row(2);
   const glm::vec4 row3 = row(3);
-  std::array<glm::vec4, 6> planes{row3 + row0, row3 - row0, row3 + row1,
-                                  row3 - row1, row3 + row2, row3 - row2};
+  std::array<glm::vec4, 6> planes{
+      row3 + row0, row3 - row0, row3 + row1, row3 - row1, row3 + row2, row3 - row2,
+  };
   for (glm::vec4& plane : planes) {
     const float normal_length = glm::length(glm::vec3{plane});
     FATAL_IF(normal_length <= 0.0f, "Invalid camera frustum plane");
@@ -123,9 +125,6 @@ void Renderer::init(const InitInfo& info) {
 
   {
     StopwatchStdout sw{"loaded model in:"};
-    // models_.emplace_back(
-    //     load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
-    //                "/Users/tony/personal/tvox/resources/models/Cube/glTF/Cube.gltf"));
     models_.emplace_back(load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
                                     "/Users/tony/models3/Models/Sponza/glTF/Sponza.gltf"));
   }
@@ -148,13 +147,13 @@ void Renderer::init(const InitInfo& info) {
                  meshlet_gpu_data.size() > std::numeric_limits<uint32_t>::max() ||
                  instance_gpu_data.size() > std::numeric_limits<uint32_t>::max(),
              "GPU scene data exceeds 32-bit shader indexing");
-    const uint32_t vertex_base = static_cast<uint32_t>(packed_vertices.size());
-    const uint32_t index_base = static_cast<uint32_t>(packed_indices.size());
-    const uint32_t mesh_base = static_cast<uint32_t>(mesh_gpu_data.size());
-    const uint32_t material_base = static_cast<uint32_t>(material_gpu_data.size());
-    const uint32_t meshlet_base = static_cast<uint32_t>(meshlet_gpu_data.size());
-    const uint32_t meshlet_vertices_base = static_cast<uint32_t>(meshlet_vertex_data.size());
-    const uint32_t meshlet_triangles_base = static_cast<uint32_t>(meshlet_triangle_data.size());
+    const auto vertex_base = static_cast<uint32_t>(packed_vertices.size());
+    const auto index_base = static_cast<uint32_t>(packed_indices.size());
+    const auto mesh_base = static_cast<uint32_t>(mesh_gpu_data.size());
+    const auto material_base = static_cast<uint32_t>(material_gpu_data.size());
+    const auto meshlet_base = static_cast<uint32_t>(meshlet_gpu_data.size());
+    const auto meshlet_vertices_base = static_cast<uint32_t>(meshlet_vertex_data.size());
+    const auto meshlet_triangles_base = static_cast<uint32_t>(meshlet_triangle_data.size());
 
     packed_vertices.insert(packed_vertices.end(), model.vertices.begin(), model.vertices.end());
     packed_indices.reserve(packed_indices.size() + model.indices.size());
@@ -190,7 +189,7 @@ void Renderer::init(const InitInfo& info) {
       const Mesh& mesh = model.meshes[draw.mesh_idx];
       FATAL_IF(instance_gpu_data.size() > std::numeric_limits<uint32_t>::max(),
                "GPU instance count exceeds 32-bit shader indexing");
-      const uint32_t instance_id = static_cast<uint32_t>(instance_gpu_data.size());
+      const auto instance_id = static_cast<uint32_t>(instance_gpu_data.size());
       instance_gpu_data.emplace_back(InstanceGPUData{
           .transform = glm::transpose(draw.transform),
           .mesh_id = mesh_base + draw.mesh_idx,
@@ -300,7 +299,7 @@ void Renderer::render(const CameraInfo& camera) {
           .candidate_count = meshlet_candidate_count_,
       };
       const auto frustum_planes = make_frustum_planes(view_projection);
-      std::copy(frustum_planes.begin(), frustum_planes.end(), root_data.cpu->frustum_planes);
+      std::ranges::copy(frustum_planes, root_data.cpu->frustum_planes);
       const uint32_t task_groups =
           (meshlet_candidate_count_ + MESHLET_TASK_GROUP_SIZE - 1) / MESHLET_TASK_GROUP_SIZE;
       enc->draw_mesh_threadgroups(root_data.gpu, {task_groups, 1, 1},
@@ -374,10 +373,13 @@ void Renderer::reload_shaders() {
       mesh_shaders_enabled_ = false;
       LERROR("mesh shader pipeline unavailable; using indexed draws");
     } else {
-      device_->create_pipeline({.mesh_shader = &meshlet_shader_,
-                                .task_shader = &meshlet_task_shader_,
-                                .fragment_shader = &meshlet_fragment_shader_},
-                               meshlet_pipeline_);
+      device_->create_pipeline(
+          {
+              .mesh_shader = &meshlet_shader_,
+              .task_shader = &meshlet_task_shader_,
+              .fragment_shader = &meshlet_fragment_shader_,
+          },
+          meshlet_pipeline_);
     }
   }
   device_->create_pipeline(
