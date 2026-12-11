@@ -12,6 +12,7 @@
 #include "graphics/rhi/ShaderType.hpp"
 #include "graphics/shaders/TechniqueRegistry.hpp"
 #include "instance_data_shared.h"
+#include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include "util/StopWatch.hpp"
 #include <algorithm>

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/Assert.hpp"
 #include "graphics/BindlessTexture.hpp"
 #include "graphics/ModelLoad.hpp"
 #include "graphics/rhi/Graphics.hpp"
@@ -8,8 +7,8 @@
 #include "graphics/util/BumpAllocator.hpp"
 #include "graphics/util/IndexAllocator.hpp"
 #include "graphics/util/UploadQueue.hpp"
-#include "instance_data_shared.h"
-#include "meshlet_pass_shared.h"
+
+#include <SDL3/SDL_events.h>
 
 #include <filesystem>
 #include <memory>
@@ -35,6 +34,7 @@ public:
     SDL_Window* window{};
     std::filesystem::path shader_root;
     std::filesystem::path cache_root;
+    bool enable_mesh_shaders{};
   };
 
   struct CameraInfo {
@@ -44,6 +44,19 @@ public:
 
   void init(const InitInfo& info);
   void render(const CameraInfo& camera);
+
+  void process_debug_ui_event(const SDL_Event& event) {
+  }
+
+  bool debug_ui_wants_mouse() const {
+    return false;
+  }
+
+  bool debug_ui_wants_keyboard() const {
+    return false;
+  }
+  void shutdown_debug_ui() {
+  }
 
 private:
   void reload_shaders();
