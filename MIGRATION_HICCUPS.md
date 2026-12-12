@@ -1,0 +1,9 @@
+# NoGraphicsAPI migration hiccups
+
+1. Renderer.cpp and Renderer.hpp had uncommitted ImGui work including an undefined DrawDebugWindow call. Preserve the event hooks and implement the frame lifecycle.
+2. The local petafab ref lagged upstream. Pin the remote SHA and apply only PR 23's shader diff to avoid the documentation conflict.
+3. PATH selects Slang 2026.17, below the Metal minimum of 2026.18.2. Configure with the installed 2026.22.1 executable explicitly.
+4. The renderer ignored the mesh CLI switch and hardcoded a personal Sponza path. Use Cube by default and pass scene and mode through.
+5. The old frame wait skipped the first slot reuse and resize wrote the color descriptor twice. Wait per slot and reuse a fixed scene color slot.
+6. The tidy script uses build/compile_commands.json while presets generate build/<preset>/compile_commands.json. Point it at the active build.
+7. NoGraphicsAPI uses Vulkan screen coordinates on Metal and requires 16-byte root strides. Flip projection and UI Y, pad roots and assert sizes.

@@ -1,21 +1,21 @@
 #pragma once
 
-#include "shader_defines.h"
+#include <NoGraphicsAPIUtility/shader_types.h>
 
 struct InstanceGPUData {
   float4x4 transform;
-  uint32_t mesh_id;
-  uint32_t padding[3];
+  uint32 mesh_id;
+  uint32 padding[3];
 };
 
 struct MeshGPUData {
-  uint32_t material_id;
-  uint32_t meshlet_base;
-  uint32_t meshlet_count;
+  uint32 material_id;
+  uint32 meshlet_base;
+  uint32 meshlet_count;
 };
 
 struct MaterialGPUData {
-  uint32_t albedo_idx;
+  uint32 albedo_idx;
 };
 
 #ifndef __SLANG__

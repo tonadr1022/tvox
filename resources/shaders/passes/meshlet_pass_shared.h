@@ -9,7 +9,7 @@
 #define MESHLET_MAX_TRIANGLES 126
 
 struct MeshletTaskPayload {
-  uint32_t candidate_ids[MESHLET_TASK_GROUP_SIZE];
+  uint32 candidate_ids[MESHLET_TASK_GROUP_SIZE];
 };
 
 struct MeshletPassRoot {
@@ -20,8 +20,13 @@ struct MeshletPassRoot {
   MeshGPUData* meshes;
   MaterialGPUData* materials;
   MeshletGPUData* meshlets;
-  uint32_t* meshlet_vertices;
+  uint32* meshlet_vertices;
   MeshletTriangle* meshlet_triangles;
   MeshletCandidate* candidates;
-  uint32_t candidate_count;
+  uint32 candidate_count;
+  uint32 padding[3];
 };
+
+#ifndef __SLANG__
+static_assert(sizeof(MeshletPassRoot) == 240);
+#endif

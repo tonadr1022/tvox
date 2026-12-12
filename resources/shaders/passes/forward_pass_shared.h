@@ -9,5 +9,10 @@ struct ForwardRoot {
   InstanceGPUData* instance_data;
   MeshGPUData* mesh_data;
   MaterialGPUData* material_data;
-  uint32_t instance_id;
+  uint32 instance_id;
+  uint32 padding[3];
 };
+
+#ifndef __SLANG__
+static_assert(sizeof(ForwardRoot) == 112);
+#endif

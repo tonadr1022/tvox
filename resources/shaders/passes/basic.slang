@@ -1,5 +1,5 @@
 #include "basic_shared.h"
-#include "shader.slang"
+#include "NoGraphicsAPI/shader.slang"
 
 GPU_ROOT(BasicRoot, g_root)
 

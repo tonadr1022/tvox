@@ -1,5 +1,5 @@
 #include "forward_pass_shared.h"
-#include "shader.slang"
+#include "NoGraphicsAPI/shader.slang"
 
 GPU_ROOT(ForwardRoot, g_root)
 
@@ -26,8 +26,8 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
 
 [shader("fragment")]
 float4 fs_main(VOut input) : SV_Target0 {
-  Texture2D<float3> tex = gpu_texture<Texture2D<float3>>(input.albedo_idx);
+  Texture2D<float4> tex = gpu_texture<Texture2D<float4>>(gpu_nonuniform_index(input.albedo_idx));
   SamplerState sampler = gpu_sampler(0);
-  float3 albedo = tex.Sample(sampler, input.uv);
+  float3 albedo = tex.Sample(sampler, input.uv).rgb;
   return float4(albedo, 1);
 }

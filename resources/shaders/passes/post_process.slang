@@ -1,4 +1,4 @@
-#include "shader.slang"
+#include "NoGraphicsAPI/shader.slang"
 #include "post_process_shared.h"
 
 GPU_ROOT(PostProcessRoot, g_root)
@@ -18,8 +18,8 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
 
 [shader("fragment")]
 float4 fs_main(VOut input) : SV_Target0 {
-  Texture2D<float3> tex = gpu_texture<Texture2D<float3>>(g_root.tex);
+  Texture2D<float4> tex = gpu_texture<Texture2D<float4>>(g_root.tex);
   int3 location = int3(input.pos.xyz);
-  float3 color = tex.Load(location);
+  float3 color = tex.Load(location).rgb;
   return float4(color, 1.0);
 }

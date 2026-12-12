@@ -59,3 +59,4 @@ target_include_directories(${target_name} PRIVATE
   ${CMAKE_SOURCE_DIR}/third_party/vendored
   ${CMAKE_SOURCE_DIR}/resources/shaders/passes
 )
+include(Shaders.cmake)
