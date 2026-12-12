@@ -1,8 +1,10 @@
 #include "Renderer.hpp"
 #include "Artifacts.hpp"
+#include "ModelLoad.hpp"
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
+#include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -83,16 +85,16 @@ void Renderer::init(const InitInfo& info) {
   use_mesh_ = info.enable_mesh_shaders;
   create_pipelines();
   debug_ui_.init(info.window);
-  auto model = load_model(info.scene);
+  const auto model = load_model(info.scene);
   gpu::UploadQueue uploads(device_);
   FATAL_IF(!uploads.valid(), "Cannot create staging queue");
   sampled_.init(device_, frames_[0].pool, latest_, uploads, imgui_atlas(), model.images);
-  scene_.upload(device_, uploads, model, SampledTextures::first_material);
+  upload_scene(uploads, model);
   uploads.wait();
   gpu::wait_timeline(latest_);
   LINFO("{} | {} | {} | {} draws, {} candidates", gpu::get_device_caps(device_).device_name,
-        info.scene.string(), use_mesh_ ? "task/mesh" : "indexed", scene_.draws.size(),
-        scene_.candidate_count);
+        info.scene.string(), use_mesh_ ? "task/mesh" : "indexed", resident_.draws.size(),
+        resident_.scene.candidate_count);
 }
 
 void Renderer::release_targets() {
@@ -136,7 +138,7 @@ bool Renderer::render(const CameraInfo& camera) {
   gpu::reset_command_pool(frame.pool);
   gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
   auto* commands = gpu::begin_commands(frame.pool);
-  auto drawable = gpu::acquire(commands);
+  const auto drawable = gpu::acquire(commands);
   if (!drawable.render_view) {
     return false;
   }
@@ -148,8 +150,8 @@ bool Renderer::render(const CameraInfo& camera) {
   ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
   if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("%s  %u x %u", use_mesh_ ? "Task / mesh" : "Indexed", extent_.x, extent_.y);
-    ImGui::Text("%zu instances, %u meshlet candidates", scene_.draws.size(),
-                scene_.candidate_count);
+    ImGui::Text("%zu instances, %u meshlet candidates", resident_.draws.size(),
+                resident_.scene.candidate_count);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
   }
   ImGui::End();
@@ -158,7 +160,8 @@ bool Renderer::render(const CameraInfo& camera) {
   auto projection =
       glm::perspectiveRH_ZO(glm::radians(70.f), float(extent_.x) / float(extent_.y), 0.1f, 2000.f);
   projection[1][1] *= -1.f;
-  auto view = glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
+  const auto view =
+      glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
 
   gpu::set_texture_descriptor_heap(commands, sampled_.descriptors);
   gpu::set_sampler_descriptor_heap(commands, sampled_.samplers);
@@ -177,7 +180,7 @@ bool Renderer::render(const CameraInfo& camera) {
   gpu::set_depth_stencil(
       commands, {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
   gpu::bind_pso(commands, forward_);
-  scene_.draw(commands, scratch, projection * view, use_mesh_);
+  draw_scene(commands, scratch, projection * view);
   gpu::end_render_pass(commands);
 
   gpu::barrier(commands, Stage::color_output, Access::color_write, Stage::fragment,
@@ -217,7 +220,7 @@ void Renderer::shutdown() {
   gpu::destroy_pso(forward_);
   sampled_.destroy();
   release_targets();
-  gpu::destroy_gpu_heap(scene_.geometry);
+  gpu::destroy_gpu_heap(resident_.geometry);
   gpu::destroy_timeline_semaphore(latest_.semaphore);
   gpu::destroy_device(device_);
   device_ = nullptr;

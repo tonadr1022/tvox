@@ -1,6 +1,8 @@
-#include "Scene.hpp"
+#include "ModelLoad.hpp"
+#include "Renderer.hpp"
 #include "core/Assert.hpp"
 #include "forward_pass_shared.h"
+#include "meshlet_pass_shared.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -33,14 +35,15 @@ std::array<glm::vec4, 6> make_frustum_planes(const glm::mat4& view_projection) {
 
 } // namespace
 
-void Scene::upload(gpu::Device* device, gpu::UploadQueue& uploads, const Model& model,
-                   uint32 first_image) {
+void Renderer::upload_scene(gpu::UploadQueue& uploads, const Model& model) {
+  auto& draws = resident_.draws;
+  draws.reserve(model.draws.size());
   std::vector<InstanceGPUData> instance_data;
   std::vector<MeshGPUData> mesh_data;
   std::vector<MaterialGPUData> material_data;
   std::vector<MeshletCandidate> work;
   for (const auto& material : model.materials) {
-    material_data.push_back({first_image + material.albedo_idx});
+    material_data.push_back({SampledTextures::first_material + material.albedo_idx});
   }
   for (const auto& mesh : model.meshes) {
     mesh_data.push_back({mesh.material_idx, mesh.meshlet_base, mesh.meshlet_count});
@@ -56,69 +59,73 @@ void Scene::upload(gpu::Device* device, gpu::UploadQueue& uploads, const Model& 
       work.push_back({id, mesh.meshlet_base + i});
     }
   }
-  candidate_count = static_cast<uint32>(work.size());
 
   // All static geometry has one lifetime. Reserve one aligned range per stream.
-  auto bytes = []<typename T>(const std::vector<T>& stream) {
+  const auto bytes = []<typename T>(const std::vector<T>& stream) {
     return (stream.size() * sizeof(T) + 15) & ~size_t{15};
   };
-  geometry = gpu::create_gpu_heap(
-      device,
+  resident_.geometry = gpu::create_gpu_heap(
+      device_,
       bytes(model.vertices) + bytes(model.indices) + bytes(instance_data) + bytes(mesh_data) +
           bytes(material_data) + bytes(model.meshlets) + bytes(model.meshlet_vertices) +
           bytes(model.meshlet_triangles) + bytes(work),
       gpu::MemoryType::gpu_only);
-  FATAL_IF(!geometry.owner, "Scene heap allocation failed");
-  gpu::BumpAllocator storage(geometry.range);
-  auto upload = [&]<typename T>(const std::vector<T>& stream) {
-    auto allocation = storage.allocate<T>(stream.size());
+  FATAL_IF(!resident_.geometry.owner, "Scene heap allocation failed");
+  gpu::BumpAllocator storage(resident_.geometry.range);
+  const auto upload = [&]<typename T>(const std::vector<T>& stream) {
+    const auto allocation = storage.allocate<T>(stream.size());
     FATAL_IF(!allocation.gpu, "Scene stream allocation failed");
     uploads.upload_buffer(gpu::gpu_range(allocation), {stream.data(), stream.size() * sizeof(T)});
     return allocation;
   };
-  vertices = upload(model.vertices).gpu;
-  indices = gpu::gpu_range(upload(model.indices));
-  instances = upload(instance_data).gpu;
-  meshes = upload(mesh_data).gpu;
-  materials = upload(material_data).gpu;
-  meshlets = upload(model.meshlets).gpu;
-  meshlet_vertices = upload(model.meshlet_vertices).gpu;
-  meshlet_triangles = upload(model.meshlet_triangles).gpu;
-  candidates = upload(work).gpu;
+  resident_.indices = gpu::gpu_range(upload(model.indices));
+  resident_.scene = {
+      .vertices = upload(model.vertices).gpu,
+      .instances = upload(instance_data).gpu,
+      .meshes = upload(mesh_data).gpu,
+      .materials = upload(material_data).gpu,
+      .meshlets = upload(model.meshlets).gpu,
+      .meshlet_vertices = upload(model.meshlet_vertices).gpu,
+      .meshlet_triangles = upload(model.meshlet_triangles).gpu,
+      .candidates = upload(work).gpu,
+      .candidate_count = static_cast<uint32>(work.size()),
+  };
 }
 
-void Scene::draw(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                 const glm::mat4& view_projection, bool use_mesh) const {
+void Renderer::draw_scene(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                          const glm::mat4& view_projection) const {
+  const Scene& scene = resident_.scene;
+  const auto& draws = resident_.draws;
   const auto transform = shader_matrix(view_projection);
-  if (use_mesh) {
-    auto root = scratch.allocate_root<MeshletPassRoot>();
+  if (use_mesh_) {
+    const auto root = scratch.allocate_root<MeshletPassRoot>();
     FATAL_IF(!root.cpu, "No room for mesh root");
     *root.cpu = {.view_proj = transform,
-                 .vertices = vertices,
-                 .instances = instances,
-                 .meshes = meshes,
-                 .materials = materials,
-                 .meshlets = meshlets,
-                 .meshlet_vertices = meshlet_vertices,
-                 .meshlet_triangles = meshlet_triangles,
-                 .candidates = candidates,
-                 .candidate_count = candidate_count};
+                 .vertices = scene.vertices,
+                 .instances = scene.instances,
+                 .meshes = scene.meshes,
+                 .materials = scene.materials,
+                 .meshlets = scene.meshlets,
+                 .meshlet_vertices = scene.meshlet_vertices,
+                 .meshlet_triangles = scene.meshlet_triangles,
+                 .candidates = scene.candidates,
+                 .candidate_count = scene.candidate_count};
     std::ranges::transform(make_frustum_planes(view_projection), root.cpu->frustum_planes,
                            [](glm::vec4 plane) { return std::bit_cast<float4>(plane); });
     gpu::draw_meshlets(commands, root.gpu,
-                       {1 + (candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
+                       {1 + (scene.candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
   } else {
     for (uint32 id = 0; id < draws.size(); ++id) {
-      auto root = scratch.allocate_root<ForwardRoot>();
+      const auto root = scratch.allocate_root<ForwardRoot>();
       FATAL_IF(!root.cpu, "No room for indexed root");
       *root.cpu = {.view_proj = transform,
-                   .vertices = vertices,
-                   .instance_data = instances,
-                   .mesh_data = meshes,
-                   .material_data = materials,
+                   .vertices = scene.vertices,
+                   .instance_data = scene.instances,
+                   .mesh_data = scene.meshes,
+                   .material_data = scene.materials,
                    .instance_id = id};
-      gpu::draw_indexed(commands, root.gpu, indices, gpu::IndexType::uint32, draws[id].index_count,
-                        1, draws[id].first_index);
+      gpu::draw_indexed(commands, root.gpu, resident_.indices, gpu::IndexType::uint32,
+                        draws[id].index_count, 1, draws[id].first_index);
     }
   }
 }

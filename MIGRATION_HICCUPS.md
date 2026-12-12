@@ -18,3 +18,4 @@
 16. FetchContent made patching convenient but bypassed the repo’s submodule workflow. Pin petafab as a gitlink and patch a build-tree shader copy.
 17. The GitHub CLI is missing and Git has SSH push access but no HTTPS credentials. Use GitHub’s browser UI for the draft PR.
 18. Both .clang-tidy and scripts/tidy.sh excluded the braces check. Enabling it directly reproduced the mesh loop diagnostic.
+19. Slang rejects C-style const pointers. Use Ptr<T, Access.Read> in Slang and const T* in C++ for the shared scene roots.

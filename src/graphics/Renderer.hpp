@@ -2,10 +2,14 @@
 #include "Scene.hpp"
 #include "Textures.hpp"
 #include "debug/DebugUI.hpp"
+#include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <SDL3/SDL_metal.h>
 #include <array>
+#include <glm/mat4x4.hpp>
 
 namespace gfx {
+struct Model;
+
 class Renderer {
 public:
   Renderer() = default;
@@ -44,6 +48,20 @@ private:
     gpu::GpuHeap scratch{};
     gpu::TimelinePoint completion{};
   };
+  struct DrawItem {
+    uint32 first_index;
+    uint32 index_count;
+  };
+  struct ResidentScene {
+    gpu::GpuHeap geometry{};
+    gpu::GpuRange indices{};
+    std::vector<DrawItem> draws;
+    Scene scene{};
+  };
+
+  void upload_scene(gpu::UploadQueue& uploads, const Model& model);
+  void draw_scene(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                  const glm::mat4& view_projection) const;
   void create_pipelines();
   void resize(gpu::CommandBuffer* commands, gpu::uint32x2 extent);
   void release_targets();
@@ -54,7 +72,7 @@ private:
   std::array<Frame, 2> frames_{};
   size_t frame_index_{};
   gpu::TimelinePoint latest_{};
-  Scene scene_;
+  ResidentScene resident_;
   SampledTextures sampled_;
   TextureSet targets_;
   gpu::uint32x2 extent_{};

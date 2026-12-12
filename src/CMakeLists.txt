@@ -5,7 +5,7 @@ add_executable(tvox
   core/FileIo.cpp
   platform/Window.cpp
   graphics/Renderer.cpp
-  graphics/Scene.cpp
+  graphics/RendererScene.cpp
   graphics/Textures.cpp
   graphics/debug/DebugUI.cpp
   graphics/debug/ImGuiRenderer.cpp
