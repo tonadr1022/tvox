@@ -6,3 +6,4 @@ PointerAlignment: Left
 AlwaysBreakTemplateDeclarations: Yes
 BreakAfterAttributes: Always
 AllowShortFunctionsOnASingleLine: None
+QualifierAlignment: Left
