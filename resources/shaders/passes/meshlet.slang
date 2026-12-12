@@ -1,5 +1,5 @@
 #include "meshlet_pass_shared.h"
-#include "NoGraphicsAPI/shader.slang"
+#include "material.slang"
 
 GPU_ROOT(MeshletPassRoot, g_root)
 
@@ -91,7 +91,5 @@ void mesh_main(uint thread_idx : SV_GroupThreadID, uint group_idx : SV_GroupID,
 
 [shader("fragment")]
 float4 fs_main(MeshletVOut input) : SV_Target0 {
-  Texture2D<float4> tex = gpu_texture<Texture2D<float4>>(gpu_nonuniform_index(input.albedo_idx));
-  SamplerState sampler = gpu_sampler(0);
-  return float4(tex.Sample(sampler, input.uv).rgb, 1.0);
+  return sample_base_color(input.albedo_idx, input.uv);
 }

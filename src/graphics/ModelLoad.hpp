@@ -2,8 +2,10 @@
 
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
+#include <expected>
 #include <filesystem>
 #include <glm/mat4x4.hpp>
+#include <string>
 #include <vector>
 
 namespace gfx {
@@ -27,7 +29,7 @@ struct Material {
   uint32_t albedo_idx;
 };
 
-struct Model {
+struct ImportedModel {
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;
   std::vector<ModelDraw> draws;
@@ -39,6 +41,6 @@ struct Model {
   std::vector<std::filesystem::path> images;
 };
 
-Model load_model(const std::filesystem::path& path);
+std::expected<ImportedModel, std::string> load_static_gltf_model(const std::filesystem::path& path);
 
 } // namespace gfx

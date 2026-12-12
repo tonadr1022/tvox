@@ -1,14 +1,16 @@
 #pragma once
 #include <NoGraphicsAPIUtility/texture_allocator.hpp>
 #include <NoGraphicsAPIUtility/upload_queue.hpp>
+#include <expected>
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace gfx {
 // Textures sharing a lifetime occupy a single placement heap.
-class TextureSet {
+class TextureHeap {
 public:
   void init(gpu::Device* device, gpu::CommandBuffer* commands,
             std::span<const gpu::TextureDesc> descriptions);
@@ -29,16 +31,18 @@ struct Image {
   uint32 height;
 };
 
-struct SampledTextures {
+struct SampledTextureHeap {
   static constexpr uint32 scene_color = 0;
   static constexpr uint32 font = 1;
   static constexpr uint32 first_material = 2;
-  TextureSet images;
+  TextureHeap images;
   gpu::TextureDescriptorHeap* descriptors{};
   gpu::SamplerDescriptorHeap* samplers{};
 
-  void init(gpu::Device* device, gpu::CommandPool* pool, gpu::TimelinePoint& completion,
-            gpu::UploadQueue& uploads, Image atlas, std::span<const std::filesystem::path> paths);
+  std::expected<void, std::string>
+  initialize_and_upload(gpu::Device* device, gpu::CommandPool* pool, gpu::TimelinePoint& completion,
+                        gpu::UploadQueue& uploads, Image atlas,
+                        std::span<const std::filesystem::path> paths);
   void destroy();
 };
 } // namespace gfx

@@ -12,7 +12,7 @@ The [infrastructure backlog](#renderer-infrastructure-backlog) identifies what t
 
 ### First three implementation tickets
 
-1. Add deterministic replay to the [smoke runs](BUILD.md). Use Cube for bring-up and Sponza for regression captures.
+1. Add deterministic replay to the [smoke runs](docs/build.md). Use Cube for bring-up and Sponza for regression captures.
 2. Exercise both CLI rendering modes. Add a dense instancing fixture and print per-pass timing and baseline input sizes. Use identical camera matrices and render resolution.
 3. Prove a tiny compute-generated indirect mesh dispatch on Metal with zero, one and several survivors. Check the resource barrier in a GPU capture, then wire it into the existing forward meshlet path with frustum-only culling.
 
@@ -30,7 +30,7 @@ Use a one-page lab note with a diagram, derivation or invariant, a prediction, a
 
 ### Integrate
 
-- The [200-frame smoke run](BUILD.md) supports Cube and an external scene in both modes. Add fixed-timestep camera replay.
+- The [200-frame smoke run](docs/build.md) supports Cube and an external model in both modes. Add fixed-timestep camera replay.
 - Record GPU milliseconds per pass, CPU submission time, visible work counts and memory. Add explicit mode switches and debug views. Agree on scene-specific budgets after collecting baseline timings on the M4 Pro.
 - Keep passes explicit. Add RHI features as a pass needs them, including subresource views, indirect argument consumption, timestamps and barriers. Consider pass dependency tracking when repeated lifetime and barrier bookkeeping warrants it.
 
@@ -280,8 +280,8 @@ Start with build reproducibility, frame ownership, and GPU measurement. Land the
 
 ### P0 · Reproducible builds and runs
 
-- **Automate smoke coverage.** Run the [Cube smoke commands](BUILD.md) on Metal CI and check the reported pipeline and presented frame count.
-- **Verify dependency initialization in CI.** Exercise the [build instructions](BUILD.md) from a clean clone. Check missing tool and dependency diagnostics.
+- **Automate smoke coverage.** Run the [Cube smoke commands](docs/build.md) on Metal CI and check the reported pipeline and presented frame count.
+- **Verify dependency initialization in CI.** Exercise the [build instructions](docs/build.md) from a clean clone. Check missing tool and dependency diagnostics.
 - **Make the runner preset-aware.** Add matching build and test presets to the existing configure presets. Keep compilation, application launch, and validation settings separately reproducible. Reserve a validated smoke preset and an optimized profiling preset with symbols and validation disabled. Preserve the existing `./build_run.sh --frames 200` entry point. [Tvox presets](CMakePresets.json) · [Current runner](build_run.sh) · [CMake presets](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html)
 - **Keep tools independently buildable.** Use target-scoped includes and options. Keep the independent `tvox_shaders` target working. Split CPU-only asset, scene and math code out when the cooker or CTest needs it. Gate Objective-C++ and Metal libraries to the Apple backend when the Vulkan slice begins. [Tvox build targets](src/CMakeLists.txt) · [NoGraphicsAPI build setup](/Users/tony/clone/NoGraphicsAPI/docs/building.md)
 - **Establish CI tiers.** Run clean configure/build, format checks and CPU tests on general runners. Preserve `compile_commands.json` for tidy and editor tooling. Use an opt-in Metal runner for image captures and the 200-frame smoke. Upload logs and image diffs on failure. Use the existing ASan/UBSan preset for CPU lifetime bugs. Keep timing regression alerts on stable hardware and a fixed scene. [CMake compilation database](https://cmake.org/cmake/help/latest/variable/CMAKE_EXPORT_COMPILE_COMMANDS.html) · [Tvox presets](CMakePresets.json)
@@ -298,15 +298,15 @@ Start with build reproducibility, frame ownership, and GPU measurement. Land the
 
 - **Make a frame context the owner of transient work.** Group command allocators, root-data allocations, transient descriptors, queries, readbacks and completion values by frame slot. Only recycle the slot after its last queue use. Keep previous matrices and HZB tied to the correct frame and reset history on cut, resize and invalid present paths. [Renderer frame loop](src/graphics/Renderer.cpp) · [Metal command pool patterns](/Users/tony/clone/NoGraphicsAPI/docs/metal-support.md)
 - **Add fence-based retirement.** Hold old buffers, textures, views, descriptors and pipelines until the last referencing graphics or upload submission completes. Reuse descriptor indices with generation checks for CPU handles. Replace the resize timeline wait with deferred retirement if profiling warrants it. Stress resize/minimize/restore and shader reload under frames in flight, and verify that live memory and descriptor counts plateau. [Attachment recreation](src/graphics/Renderer.cpp) · [Metal residency sets](https://developer.apple.com/documentation/Metal/simplifying-gpu-resource-management-with-residency-sets)
-- **Define the minimum execution contract.** Exercise NoGraphicsAPI indirect mesh and compute arguments. Specify size, alignment, caps, reset behavior and producer-to-indirect barriers. Treat zero work and overflow as tested cases. Check DeviceCaps::indirect_mesh_draw and a clear fallback before wiring the feature into the main frame. [Current submission](src/graphics/RendererScene.cpp) · [NoGraphicsAPI Metal support](/Users/tony/clone/NoGraphicsAPI/docs/metal-support.md)
+- **Define the minimum execution contract.** Exercise NoGraphicsAPI indirect mesh and compute arguments. Specify size, alignment, caps, reset behavior and producer-to-indirect barriers. Treat zero work and overflow as tested cases. Check DeviceCaps::indirect_mesh_draw and a clear fallback before wiring the feature into the main frame. [Current submission](src/graphics/RendererModel.cpp) · [NoGraphicsAPI Metal support](/Users/tony/clone/NoGraphicsAPI/docs/metal-support.md)
 - **Make resource usage visible at pass boundaries.** Declare sampled and writable texture views, per-mip depth/HZB accesses, buffer roles, attachment load/store intent, and render/compute/copy/indirect access transitions. Test compute writes read as indirect args, depth writes sampled by compute, and cross-queue uploads read by raster. Start with explicit passes and barriers. [Vulkan synchronization examples](https://docs.vulkan.org/guide/latest/synchronization_examples.html) · [Pass barriers](src/graphics/Renderer.cpp)
 - **Centralize capability and failure reporting.** Log device plus feature/limit information once. Probe mesh and indirect dispatch, timestamp scope, bindless formats, and later RT and sparse features separately. Make creation and submission errors identify their resource/pass and backend error. Check fallback behavior by forcing features off and keep a short repro for driver-specific failures. [Device setup](src/graphics/Renderer.cpp) · [NoGraphicsAPI driver issue notes](/Users/tony/clone/NoGraphicsAPI/docs/known-driver-issues.md) · [Apple Metal feature tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
 
 ### P1 · GPU scene, upload and memory management
 
-- **Separate asset, scene and frame IDs.** Keep reusable meshes and materials separate from instances, transforms and per-frame visible lists. Give mesh/material/texture objects stable handles across loads and edits, and give visible records a frame-local lifetime. Track dirty instance ranges and preserve previous transforms for motion. Document which indices survive compaction, eviction and reload. [Current GPU scene packing](src/graphics/RendererScene.cpp) · [Solis scene model](/Users/tony/personal/Solis/Engine/src/Scene/Scene.h)
+- **Separate asset, scene and frame IDs.** Keep reusable meshes and materials separate from instances, transforms and per-frame visible lists. Give mesh/material/texture objects stable handles across loads and edits, and give visible records a frame-local lifetime. Track dirty instance ranges and preserve previous transforms for motion. Document which indices survive compaction, eviction and reload. [Current GPU scene packing](src/graphics/RendererModel.cpp) · [Solis scene model](/Users/tony/personal/Solis/Engine/src/Scene/Scene.h)
 - **Define the CPU/GPU data ABI.** Document units, matrix convention, alignment, index widths, sentinel values, count and capacity fields, material ownership and raster-to-RT primitive mapping. Use compile-time size/offset assertions for shared data and targeted Slang reflection or layout tests where appropriate. Validate large counts before narrowing and expose high-water marks for compaction lists. [Tvox meshlet and scene structs](resources/shaders/passes/meshlet_pass_shared.h) · [Slang reflection guide](https://docs.shader-slang.org/en/stable/external/slang/docs/user-guide/09-reflection.html)
-- **Budget streaming uploads.** Startup uses a bounded NoGraphicsAPI upload queue with completion-based staging reuse. Track pending bytes and age, test oversized uploads and block-compressed pitches, and keep the queue alive for streaming. [Texture uploads](src/graphics/Textures.cpp)
+- **Budget streaming uploads.** Startup uses a bounded NoGraphicsAPI upload queue with completion-based staging reuse. Track pending bytes and age, test oversized uploads and block-compressed pitches, and keep the queue alive for streaming. [Texture uploads](src/graphics/TextureHeap.cpp)
 - **Track physical and logical memory separately.** Meter allocated, resident, uploading and retiring bytes by geometry, textures, frame targets and acceleration structures. Record heap occupancy, descriptor capacity, fragmentation and peak transient scratch. Start with separate arenas for workloads that have demonstrably different lifetimes. Watch temporary duplication during resize, mip promotion and BLAS compaction. [Apple residency sets](https://developer.apple.com/documentation/Metal/simplifying-gpu-resource-management-with-residency-sets) · [WebGPU shared GPU arena](/Users/tony/personal/webgpu-virtual-mesh/src/engine/shared-pool.ts)
 - **Make streaming feedback asynchronous and bounded.** Use a readback ring tagged by frame and scene generation, coalesce and prioritize requests, expose overflow, and cap I/O, decode and upload per frame. Publish page-table changes only once copy completion is visible to consumers. Retire old mappings after their last draw or trace. Check forced eviction, a tiny budget, slow I/O, teleports and repeated load/unload. [Solis geometry streaming](/Users/tony/personal/Solis/Engine/src/Rendering/GeometryStreaming.cpp) · [WebGPU feedback ring](/Users/tony/personal/webgpu-virtual-mesh/src/engine/feedback.ts)
 
@@ -314,7 +314,7 @@ Start with build reproducibility, frame ownership, and GPU measurement. Land the
 
 - **Separate import, cook and runtime load.** Keep a direct glTF fixture path for debugging. Give cooked assets a schema version, source and settings hash, dependency manifest, and validated counts, offsets and alignment. Make cooking deterministic enough to compare output and invalidate only impacted assets. Store meshlet limits and mappings explicitly so changing the meshoptimizer pin invalidates the right cache. [Current model importer](src/graphics/ModelLoad.cpp) · [Solis mesh serializer](/Users/tony/personal/Solis/Engine/src/Assets/MeshSerializer.cpp) · [meshoptimizer](https://github.com/zeux/meshoptimizer)
 - **Make page and mip layout support range reads.** Cook independent mip levels and geometry groups with an index and pinned coarse payloads. Store material/texture dependencies separately from instance placements. Use a small scene manifest with relative asset paths and explicit color-space and sampler metadata. Measure read amplification and decode cost before choosing compression. [KTX2 layout](https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html) · [WebGPU cooked formats](/Users/tony/personal/webgpu-virtual-mesh/ARCHITECTURE.md)
-- **Test shader invalidation in CI.** Automate the [shared-header check](BUILD.md#shaders), verify interrupted builds recover, and track Apple toolchain changes. [Shader build](src/Shaders.cmake)
+- **Test shader invalidation in CI.** Automate the [shared-header check](docs/build.md#shaders), verify interrupted builds recover, and track Apple toolchain changes. [Shader build](src/Shaders.cmake)
 - **Make pipeline reload transactional.** Create a complete replacement pipeline before publishing it at a frame boundary. Preserve the previous working pipeline if compilation or GPU pipeline creation fails, then retire old objects by completion. Use the generated shader manifest to define a small permutation set. Add a shader-only cook or compile check to CI before expanding backend or material variants. [Pipeline creation](src/graphics/Renderer.cpp) · [Shader declarations](src/Shaders.cmake)
 
 ### P2 · Expand when the feature or capture warrants it
@@ -328,12 +328,12 @@ Start with build reproducibility, frame ownership, and GPU measurement. Land the
 
 ### Tvox
 
-**Current frame and data flow.** The loader builds meshlets and bounds with meshoptimizer. Renderer::upload_scene packs scene tables and expands candidates per instance and meshlet on the CPU. The task shader compacts frustum survivors locally and the mesh fragment shader samples base color. Phase 1 needs to connect GPU-generated arguments to NoGraphicsAPI indirect submission.
+**Current frame and data flow.** The loader builds meshlets and bounds with meshoptimizer. Renderer::upload_static_model packs scene tables and expands candidates per instance and meshlet on the CPU. The task shader compacts frustum survivors locally and the mesh fragment shader samples base color. Phase 1 needs to connect GPU-generated arguments to NoGraphicsAPI indirect submission.
 
 - [Renderer.cpp](src/graphics/Renderer.cpp)
 - [ModelLoad.cpp](src/graphics/ModelLoad.cpp)
 - [meshlet.slang](resources/shaders/passes/meshlet.slang)
-- [RendererScene.cpp](src/graphics/RendererScene.cpp)
+- [RendererModel.cpp](src/graphics/RendererModel.cpp)
 
 ### Solis
 

@@ -1,4 +1,4 @@
-#include "DebugUI.hpp"
+#include "ImGuiUI.hpp"
 
 #include "core/Assert.hpp"
 #include <backends/imgui_impl_sdl3.h>
@@ -6,11 +6,11 @@
 
 namespace gfx {
 
-DebugUI::~DebugUI() {
+ImGuiUI::~ImGuiUI() {
   shutdown();
 }
 
-void DebugUI::shutdown() {
+void ImGuiUI::shutdown() {
   if (initialized_) {
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -18,7 +18,7 @@ void DebugUI::shutdown() {
   }
 }
 
-void DebugUI::init(SDL_Window* window) {
+void ImGuiUI::init(SDL_Window* window) {
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
   ImGui::StyleColorsDark();
@@ -31,13 +31,13 @@ void DebugUI::init(SDL_Window* window) {
   io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
 }
 
-void DebugUI::process_event(const SDL_Event& event) {
+void ImGuiUI::process_event(const SDL_Event& event) {
   if (initialized_) {
     ImGui_ImplSDL3_ProcessEvent(&event);
   }
 }
 
-void DebugUI::begin_frame() {
+void ImGuiUI::begin_frame() {
   if (!initialized_) {
     return;
   }
@@ -45,17 +45,17 @@ void DebugUI::begin_frame() {
   ImGui::NewFrame();
 }
 
-void DebugUI::end_frame() {
+void ImGuiUI::end_frame() {
   if (initialized_) {
     ImGui::Render();
   }
 }
 
-bool DebugUI::wants_mouse() const {
+bool ImGuiUI::wants_mouse() const {
   return initialized_ && ImGui::GetIO().WantCaptureMouse;
 }
 
-bool DebugUI::wants_keyboard() const {
+bool ImGuiUI::wants_keyboard() const {
   return initialized_ && ImGui::GetIO().WantCaptureKeyboard;
 }
 

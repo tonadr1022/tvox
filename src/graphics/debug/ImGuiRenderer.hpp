@@ -1,9 +1,9 @@
 #pragma once
-#include "graphics/Textures.hpp"
+#include "graphics/TextureHeap.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 
 namespace gfx {
-Image imgui_atlas();
-void render_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
-                  gpu::uint32x2 extent);
+Image get_or_create_imgui_font_atlas();
+void draw_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
+                gpu::uint32x2 extent);
 } // namespace gfx

@@ -4,13 +4,13 @@
 
 namespace gfx {
 
-class DebugUI {
+class ImGuiUI {
 public:
-  DebugUI() = default;
-  ~DebugUI();
+  ImGuiUI() = default;
+  ~ImGuiUI();
 
-  DebugUI(const DebugUI&) = delete;
-  DebugUI& operator=(const DebugUI&) = delete;
+  ImGuiUI(const ImGuiUI&) = delete;
+  ImGuiUI& operator=(const ImGuiUI&) = delete;
 
   void init(SDL_Window* window);
   void shutdown();

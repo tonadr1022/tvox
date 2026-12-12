@@ -1,14 +1,14 @@
 #pragma once
-#include "Scene.hpp"
-#include "Textures.hpp"
-#include "debug/DebugUI.hpp"
+#include "StaticModel.hpp"
+#include "TextureHeap.hpp"
+#include "debug/ImGuiUI.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <SDL3/SDL_metal.h>
 #include <array>
 #include <glm/mat4x4.hpp>
 
 namespace gfx {
-struct Model;
+struct ImportedModel;
 
 class Renderer {
 public:
@@ -16,7 +16,7 @@ public:
   ~Renderer();
   struct InitInfo {
     SDL_Window* window{};
-    std::filesystem::path scene;
+    std::filesystem::path model_path;
     bool enable_mesh_shaders{};
   };
 
@@ -25,19 +25,19 @@ public:
     glm::vec3 forward;
   };
 
-  void init(const InitInfo& info);
-  bool render(const CameraInfo& camera);
+  std::expected<void, std::string> init(const InitInfo& info);
+  bool render_frame(const CameraInfo& camera);
 
-  void process_debug_ui_event(const SDL_Event& event) {
-    debug_ui_.process_event(event);
+  void process_imgui_event(const SDL_Event& event) {
+    imgui_ui_.process_event(event);
   }
 
-  bool debug_ui_wants_mouse() const {
-    return debug_ui_.wants_mouse();
+  bool imgui_wants_mouse() const {
+    return imgui_ui_.wants_mouse();
   }
 
-  bool debug_ui_wants_keyboard() const {
-    return debug_ui_.wants_keyboard();
+  bool imgui_wants_keyboard() const {
+    return imgui_ui_.wants_keyboard();
   }
 
   void shutdown();
@@ -52,35 +52,37 @@ private:
     uint32 first_index;
     uint32 index_count;
   };
-  struct ResidentScene {
+  struct ResidentModel {
     gpu::GpuHeap geometry{};
     gpu::GpuRange indices{};
     std::vector<DrawItem> draws;
-    Scene scene{};
+    StaticModel data{};
   };
 
-  void upload_scene(gpu::UploadQueue& uploads, const Model& model);
-  void draw_scene(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                  const glm::mat4& view_projection) const;
-  void create_pipelines();
-  void resize(gpu::CommandBuffer* commands, gpu::uint32x2 extent);
-  void release_targets();
+  void upload_static_model(gpu::UploadQueue& uploads, const ImportedModel& model);
+  void draw_static_model(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                         const glm::mat4& view_projection) const;
+  void create_graphics_pipelines();
+  void resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint32x2 extent);
+  void release_render_target_textures();
 
   SDL_MetalView view_{};
   gpu::Device* device_{};
-  DebugUI debug_ui_;
+  ImGuiUI imgui_ui_;
   std::array<Frame, 2> frames_{};
   size_t frame_index_{};
   gpu::TimelinePoint latest_{};
-  ResidentScene resident_;
-  SampledTextures sampled_;
-  TextureSet targets_;
+  ResidentModel resident_;
+  SampledTextureHeap sampled_textures_;
+  TextureHeap render_targets_;
   gpu::uint32x2 extent_{};
   gpu::RenderView* color_{};
   gpu::RenderView* depth_{};
-  gpu::PSO* forward_{};
-  gpu::PSO* post_{};
-  gpu::PSO* ui_{};
+  enum class Pipeline : size_t { Forward, PostProcess, ImGui, Count };
+  std::array<gpu::PSO*, static_cast<size_t>(Pipeline::Count)> pipelines_{};
+  gpu::PSO* get_pipeline(Pipeline id) const {
+    return pipelines_[static_cast<size_t>(id)];
+  }
   bool use_mesh_{};
 };
 } // namespace gfx

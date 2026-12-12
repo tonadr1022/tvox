@@ -7,18 +7,18 @@
 #include <imgui.h>
 
 namespace gfx {
-Image imgui_atlas() {
+Image get_or_create_imgui_font_atlas() {
   unsigned char* pixels{};
   int width{}, height{};
   auto* fonts = ImGui::GetIO().Fonts;
   fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
   FATAL_IF(!pixels || width <= 0 || height <= 0, "Empty font atlas");
-  fonts->SetTexID(SampledTextures::font);
+  fonts->SetTexID(SampledTextureHeap::font);
   return {pixels, static_cast<uint32>(width), static_cast<uint32>(height)};
 }
 
-void render_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
-                  gpu::uint32x2 extent) {
+void draw_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
+                gpu::uint32x2 extent) {
   static_assert(sizeof(ImDrawVert) == sizeof(ImGuiGPUVertex));
   static_assert(offsetof(ImDrawVert, pos) == offsetof(ImGuiGPUVertex, position));
   static_assert(offsetof(ImDrawVert, uv) == offsetof(ImGuiGPUVertex, uv));
@@ -41,6 +41,7 @@ void render_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAll
     std::memcpy(vertices.cpu, list->VtxBuffer.Data, list->VtxBuffer.size_in_bytes());
     std::memcpy(indices.cpu, list->IdxBuffer.Data, list->IdxBuffer.size_in_bytes());
     for (const auto& cmd : list->CmdBuffer) {
+      // ImGui inserts callbacks in place of draws. ResetRenderState is a sentinel.
       if (cmd.UserCallback) {
         if (cmd.UserCallback == ImDrawCallback_ResetRenderState) {
           gpu::bind_pso(commands, pipeline);

@@ -1,15 +1,16 @@
-#include "Textures.hpp"
+#include "TextureHeap.hpp"
 #include "core/Assert.hpp"
 #include <NoGraphicsAPIUtility/texture_upload.hpp>
 #include <algorithm>
 #include <bit>
+#include <format>
 #include <memory>
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image/stb_image.h"
 
 namespace gfx {
-void TextureSet::init(gpu::Device* device, gpu::CommandBuffer* commands,
-                      std::span<const gpu::TextureDesc> descriptions) {
+void TextureHeap::init(gpu::Device* device, gpu::CommandBuffer* commands,
+                       std::span<const gpu::TextureDesc> descriptions) {
   const auto alignment = gpu::get_device_caps(device).texture_heap_alignment;
   uint64 bytes = 0;
   for (const auto& desc : descriptions) {
@@ -27,7 +28,7 @@ void TextureSet::init(gpu::Device* device, gpu::CommandBuffer* commands,
     gpu::initialize_texture(commands, placed.texture);
   }
 }
-void TextureSet::destroy() {
+void TextureHeap::destroy() {
   if (!heap_.owner) {
     return;
   }
@@ -41,20 +42,24 @@ void TextureSet::destroy() {
 }
 
 namespace {
-gpu::TextureDesc sampled_desc(uint32 width, uint32 height, uint32 mips) {
+gpu::TextureDesc make_sampled_texture_desc(uint32 width, uint32 height, uint32 mips) {
   return {.extent = {width, height, 1},
           .mip_levels = mips,
           .usage = gpu::TextureUsage::sampled | gpu::TextureUsage::transfer_destination};
 }
 
-// The queue copies each level immediately, so the next level can replace it in-place.
-void upload_image(gpu::UploadQueue& uploads, gpu::Texture* texture, const gpu::TextureDesc& desc,
-                  const std::filesystem::path& path) {
+// upload_texture copies pixels into staging before returning. The GPU reads staging
+// asynchronously, so the CPU can overwrite the source with the next mip.
+std::expected<void, std::string> upload_rgba_mip_chain(gpu::UploadQueue& uploads,
+                                                       gpu::Texture* texture,
+                                                       const gpu::TextureDesc& desc,
+                                                       const std::filesystem::path& path) {
   int width{}, height{};
   std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
       stbi_load(path.c_str(), &width, &height, nullptr, 4), stbi_image_free);
-  FATAL_IF(!pixels || width != desc.extent.x || height != desc.extent.y, "Cannot decode {}",
-           path.string());
+  if (!pixels || width != desc.extent.x || height != desc.extent.y) {
+    return std::unexpected(std::format("Cannot decode {}", path.string()));
+  }
   auto* data = pixels.get();
   for (uint32 mip = 0; mip < desc.mip_levels; ++mip) {
     gpu::upload_texture(uploads, texture, desc, {data, size_t(width) * height * 4},
@@ -82,20 +87,25 @@ void upload_image(gpu::UploadQueue& uploads, gpu::Texture* texture, const gpu::T
     width = w;
     height = h;
   }
+  return {};
 }
 } // namespace
 
-void SampledTextures::init(gpu::Device* device, gpu::CommandPool* pool,
-                           gpu::TimelinePoint& completion, gpu::UploadQueue& uploads, Image atlas,
-                           std::span<const std::filesystem::path> paths) {
-  std::vector<gpu::TextureDesc> descriptions{sampled_desc(atlas.width, atlas.height, 1)};
+std::expected<void, std::string> SampledTextureHeap::initialize_and_upload(
+    gpu::Device* device, gpu::CommandPool* pool, gpu::TimelinePoint& completion,
+    gpu::UploadQueue& uploads, Image atlas, std::span<const std::filesystem::path> paths) {
+  std::vector<gpu::TextureDesc> descriptions{
+      make_sampled_texture_desc(atlas.width, atlas.height, 1)};
   for (const auto& path : paths) {
     int w{}, h{};
-    FATAL_IF(!stbi_info(path.c_str(), &w, &h, nullptr), "Cannot inspect {}", path.string());
-    descriptions.push_back(sampled_desc(w, h, std::bit_width(static_cast<uint32>(std::max(w, h)))));
+    if (!stbi_info(path.c_str(), &w, &h, nullptr)) {
+      return std::unexpected(std::format("Cannot inspect {}", path.string()));
+    }
+    descriptions.push_back(
+        make_sampled_texture_desc(w, h, std::bit_width(static_cast<uint32>(std::max(w, h)))));
   }
-  descriptors = gpu::create_texture_descriptor_heap(device, first_material +
-                                                                static_cast<uint32>(paths.size()));
+  const auto capacity = first_material + static_cast<uint32>(paths.size());
+  descriptors = gpu::create_texture_descriptor_heap(device, capacity);
   samplers = gpu::create_sampler_descriptor_heap(device, 2);
   FATAL_IF(!descriptors || !samplers, "Descriptor heap allocation failed");
   gpu::write_sampler_descriptor(samplers, 0);
@@ -114,11 +124,15 @@ void SampledTextures::init(gpu::Device* device, gpu::CommandPool* pool,
   gpu::upload_texture(uploads, images[0], descriptions[0],
                       {atlas.rgba, size_t(atlas.width) * atlas.height * 4});
   for (size_t i = 0; i < paths.size(); ++i) {
-    upload_image(uploads, images[i + 1], descriptions[i + 1], paths[i]);
+    if (auto result = upload_rgba_mip_chain(uploads, images[i + 1], descriptions[i + 1], paths[i]);
+        !result) {
+      return result;
+    }
   }
+  return {};
 }
 
-void SampledTextures::destroy() {
+void SampledTextureHeap::destroy() {
   gpu::destroy_texture_descriptor_heap(descriptors);
   gpu::destroy_sampler_descriptor_heap(samplers);
   images.destroy();

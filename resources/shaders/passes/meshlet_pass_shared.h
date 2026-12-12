@@ -16,14 +16,14 @@ struct MeshletTaskPayload {
 struct MeshletPassRoot {
   float4x4 view_proj;
   float4 frustum_planes[6];
-  TVOX_READ_PTR(Vertex) vertices;
-  TVOX_READ_PTR(InstanceGPUData) instances;
-  TVOX_READ_PTR(MeshGPUData) meshes;
-  TVOX_READ_PTR(MaterialGPUData) materials;
-  TVOX_READ_PTR(MeshletGPUData) meshlets;
-  TVOX_READ_PTR(uint32) meshlet_vertices;
-  TVOX_READ_PTR(MeshletTriangle) meshlet_triangles;
-  TVOX_READ_PTR(MeshletCandidate) candidates;
+  ReadPtr<Vertex> vertices;
+  ReadPtr<InstanceGPUData> instances;
+  ReadPtr<MeshGPUData> meshes;
+  ReadPtr<MaterialGPUData> materials;
+  ReadPtr<MeshletGPUData> meshlets;
+  ReadPtr<uint32> meshlet_vertices;
+  ReadPtr<MeshletTriangle> meshlet_triangles;
+  ReadPtr<MeshletCandidate> candidates;
   uint32 candidate_count;
   uint32 padding[3];
 };

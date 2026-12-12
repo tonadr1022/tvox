@@ -5,9 +5,9 @@ add_executable(tvox
   core/FileIo.cpp
   platform/Window.cpp
   graphics/Renderer.cpp
-  graphics/RendererScene.cpp
-  graphics/Textures.cpp
-  graphics/debug/DebugUI.cpp
+  graphics/RendererModel.cpp
+  graphics/TextureHeap.cpp
+  graphics/debug/ImGuiUI.cpp
   graphics/debug/ImGuiRenderer.cpp
   graphics/ModelLoad.cpp
 )
@@ -25,3 +25,12 @@ target_include_directories(tvox PRIVATE
   ${PROJECT_SOURCE_DIR}/third_party/vendored
   ${PROJECT_SOURCE_DIR}/resources/shaders/passes
 )
+
+# Static SDL uses Objective-C class message stubs that mold 3.0 cannot link.
+get_target_property(sdl_type SDL3::SDL3 TYPE)
+if(APPLE AND sdl_type STREQUAL "SHARED_LIBRARY" AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
+  find_program(TVOX_MOLD_MACHO NAMES ld64.mold mold-macho HINTS "${PROJECT_SOURCE_DIR}/build/tools")
+  if(TVOX_MOLD_MACHO AND EXISTS "${TVOX_MOLD_MACHO}")
+    target_link_options(tvox PRIVATE "-fuse-ld=${TVOX_MOLD_MACHO}")
+  endif()
+endif()

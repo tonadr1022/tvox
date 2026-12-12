@@ -8,7 +8,7 @@
 namespace gfx {
 
 // Non-owning GPU addresses, valid for the lifetime of the renderer's geometry heap.
-struct Scene {
+struct StaticModel {
   const Vertex* vertices;
   const InstanceGPUData* instances;
   const MeshGPUData* meshes;
@@ -20,6 +20,6 @@ struct Scene {
   uint32 candidate_count;
 };
 
-static_assert(std::is_trivial_v<Scene> && std::is_standard_layout_v<Scene>);
+static_assert(std::is_trivial_v<StaticModel> && std::is_standard_layout_v<StaticModel>);
 
 } // namespace gfx

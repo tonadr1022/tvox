@@ -9,7 +9,11 @@ if ! command -v clang-tidy >/dev/null 2>&1; then
   exit 127
 fi
 
-build_dir="${TVOX_BUILD_DIR:-build/Release}"
+build_dir="${TVOX_BUILD_DIR:-build/active}"
+if [[ "${1:-}" == "-p" ]]; then
+  build_dir="${2:?usage: scripts/tidy.sh [-p build-dir] [files...]}"
+  shift 2
+fi
 if [[ ! -f "$build_dir/compile_commands.json" ]]; then
   echo "$build_dir/compile_commands.json is missing; configure the project first" >&2
   exit 1
