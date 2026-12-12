@@ -1,8 +1,8 @@
 #include "Window.hpp"
 
-#include "core/Logger.hpp"
-
-#include <SDL3/SDL.h>
+#include "SDL3/SDL_error.h"
+#include "SDL3/SDL_video.h"
+#include "core/Assert.hpp"
 
 void Window::init() {
   SDL_WindowFlags window_flags{SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE};

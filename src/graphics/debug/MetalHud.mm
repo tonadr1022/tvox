@@ -17,7 +17,7 @@ void draw_metal_hud_toggle(SDL_MetalView view) {
   }
 
   @autoreleasepool {
-    CAMetalLayer* layer = (__bridge CAMetalLayer*)SDL_Metal_GetLayer(view);
+    auto layer = (__bridge CAMetalLayer*)SDL_Metal_GetLayer(view);
     NSDictionary* properties = layer.developerHUDProperties;
     bool visible = ![properties[@"mode"] isEqualToString:@"disabled"];
     if (ImGui::Checkbox("Metal HUD", &visible)) {

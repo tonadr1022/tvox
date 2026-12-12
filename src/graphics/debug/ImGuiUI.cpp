@@ -1,5 +1,6 @@
 #include "ImGuiUI.hpp"
 
+#include "SDL3/SDL_video.h"
 #include "core/Assert.hpp"
 #include <backends/imgui_impl_sdl3.h>
 #include <imgui.h>
@@ -31,13 +32,13 @@ void ImGuiUI::init(SDL_Window* window) {
   io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
 }
 
-void ImGuiUI::process_event(const SDL_Event& event) {
+void ImGuiUI::process_event(const SDL_Event& event) const {
   if (initialized_) {
     ImGui_ImplSDL3_ProcessEvent(&event);
   }
 }
 
-void ImGuiUI::begin_frame() {
+void ImGuiUI::begin_frame() const {
   if (!initialized_) {
     return;
   }
@@ -45,7 +46,7 @@ void ImGuiUI::begin_frame() {
   ImGui::NewFrame();
 }
 
-void ImGuiUI::end_frame() {
+void ImGuiUI::end_frame() const {
   if (initialized_) {
     ImGui::Render();
   }

@@ -14,9 +14,9 @@ public:
 
   void init(SDL_Window* window);
   void shutdown();
-  void process_event(const SDL_Event& event);
-  void begin_frame();
-  void end_frame();
+  void process_event(const SDL_Event& event) const;
+  void begin_frame() const;
+  void end_frame() const;
   bool wants_mouse() const;
   bool wants_keyboard() const;
 

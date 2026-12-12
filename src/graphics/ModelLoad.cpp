@@ -1,13 +1,21 @@
 #include "ModelLoad.hpp"
+#include "glm/ext/matrix_float4x4.hpp"
 #include "meshlet_pass_shared.h"
+#include "meshlet_shared.h"
+#include "vertex_shared.h"
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
 #include <format>
 #include <memory>
+#include <string>
+#include <vector>
 
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 #include <glm/gtc/type_ptr.hpp>
 
-#include <algorithm>
 #include <functional>
 #include <meshoptimizer.h>
 
@@ -48,14 +56,14 @@ load_static_gltf_model(const std::filesystem::path& path) {
   ImportedModel model;
   const auto parent_dir = path.parent_path();
 
-  cgltf_options options{};
+  const cgltf_options options{};
   cgltf_data* data{};
   cgltf_result result = cgltf_parse_file(&options, path.string().c_str(), &data);
   if (result != cgltf_result_success) {
     return std::unexpected(
         std::format("Cannot parse {}: {}", path.string(), cgltf_result_to_string(result)));
   }
-  std::unique_ptr<cgltf_data, decltype(&cgltf_free)> owner(data, cgltf_free);
+  const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> owner(data, cgltf_free);
   result = cgltf_load_buffers(&options, data, path.c_str());
   if (result != cgltf_result_success) {
     return std::unexpected(std::format("Cannot load buffers for {}: {}", path.string(),
@@ -206,7 +214,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
         const glm::mat4 world_transform = parent_transform * local_transform;
 
         if (node.mesh) {
-          const size_t mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
+          const auto mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
           for (const uint32_t primitive_idx : primitive_indices_for_mesh[mesh_idx]) {
             model.draws.emplace_back(ModelDraw{
                 .mesh_idx = primitive_idx,

@@ -1,12 +1,26 @@
 #include "ModelLoad.hpp"
+#include "NoGraphicsAPI/NoGraphicsAPI.hpp"
+#include "NoGraphicsAPI/types.h"
+#include "NoGraphicsAPIUtility/bump_allocator.hpp"
+#include "NoGraphicsAPIUtility/shader_types.h"
+#include "NoGraphicsAPIUtility/upload_queue.hpp"
 #include "Renderer.hpp"
 #include "core/Assert.hpp"
 #include "forward_pass_shared.h"
+#include "glm/ext/matrix_float4x4.hpp"
+#include "glm/ext/vector_float4.hpp"
+#include "glm/matrix.hpp"
+#include "graphics/TextureHeap.hpp"
+#include "instance_data_shared.h"
 #include "meshlet_pass_shared.h"
+#include "meshlet_shared.h"
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <glm/geometric.hpp>
+#include <vector>
 namespace gfx {
 namespace {
 float4x4 to_shader_matrix(const glm::mat4& matrix) {
@@ -42,9 +56,11 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, const ImportedMode
   std::vector<MeshGPUData> mesh_data;
   std::vector<MaterialGPUData> material_data;
   std::vector<MeshletCandidate> work;
+  material_data.reserve(model.materials.size());
   for (const auto& material : model.materials) {
     material_data.push_back({SampledTextureHeap::first_material + material.albedo_idx});
   }
+  mesh_data.reserve(model.meshes.size());
   for (const auto& mesh : model.meshes) {
     mesh_data.push_back({mesh.material_idx, mesh.meshlet_base, mesh.meshlet_count});
   }

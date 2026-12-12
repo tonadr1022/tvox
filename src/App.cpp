@@ -1,16 +1,28 @@
 #include "App.hpp"
 
+#include "SDL3/SDL_error.h"
+#include "SDL3/SDL_events.h"
+#include "SDL3/SDL_init.h"
+#include "SDL3/SDL_keyboard.h"
+#include "SDL3/SDL_mouse.h"
+#include "SDL3/SDL_scancode.h"
+#include "SDL3/SDL_timer.h"
 #include "core/Logger.hpp"
 
+#include "glm/ext/vector_float3.hpp"
 #include "graphics/Renderer.hpp"
 #include "platform/Window.hpp"
 
-#include <SDL3/SDL.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
+#include <optional>
+#include <string>
 
 std::expected<void, std::string> App::init(bool mesh_shaders_enabled,
                                            const std::filesystem::path& model_path) {

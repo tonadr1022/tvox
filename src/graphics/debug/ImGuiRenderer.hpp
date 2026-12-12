@@ -4,6 +4,6 @@
 
 namespace gfx {
 Image get_or_create_imgui_font_atlas();
-void draw_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
+void draw_imgui(gpu::CommandBuffer* commands, const gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
                 gpu::uint32x2 extent);
 } // namespace gfx

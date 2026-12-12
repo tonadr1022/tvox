@@ -1,15 +1,28 @@
 #include "Renderer.hpp"
 #include "Artifacts.hpp"
 #include "ModelLoad.hpp"
+#include "NoGraphicsAPI/NoGraphicsAPI.hpp"
+#include "NoGraphicsAPI/types.h"
+#include "NoGraphicsAPIUtility/bump_allocator.hpp"
+#include "NoGraphicsAPIUtility/upload_queue.hpp"
+#include "SDL3/SDL_error.h"
+#include "SDL3/SDL_metal.h"
+#include "core/Assert.hpp"
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
 #include "debug/MetalHud.hpp"
+#include "glm/trigonometric.hpp"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
+#include <cstddef>
+#include <expected>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <imgui.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace gfx {
 namespace {
@@ -87,7 +100,7 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
   FATAL_IF(!latest_.semaphore, "Cannot create frame timeline");
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
-    frame.scratch = gpu::create_gpu_heap(device_, 10 * 1024 * 1024);
+    frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024));
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
   use_mesh_ = info.enable_mesh_shaders;
@@ -172,8 +185,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   ImGui::End();
   imgui_ui_.end_frame();
 
-  auto projection =
-      glm::perspectiveRH_ZO(glm::radians(70.f), float(extent_.x) / float(extent_.y), 0.1f, 2000.f);
+  auto projection = glm::perspectiveRH_ZO(
+      glm::radians(70.f), static_cast<float>(extent_.x) / static_cast<float>(extent_.y), 0.1f,
+      2000.f);
   projection[1][1] *= -1.f;
   const auto view =
       glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
@@ -203,7 +217,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   gpu::begin_render_pass(
       commands, {.colors = {{.render_view = drawable.render_view, .load = gpu::LoadOp::discard}}});
   gpu::bind_pso(commands, get_pipeline(Pipeline::PostProcess));
-  auto root = scratch.allocate_root<PostProcessRoot>();
+  const auto root = scratch.allocate_root<PostProcessRoot>();
   FATAL_IF(!root.cpu, "No room for post process root");
   *root.cpu = {.mult = 1.f, .tex = SampledTextureHeap::scene_color};
   gpu::draw(commands, root.gpu, 3);
@@ -226,7 +240,7 @@ void Renderer::shutdown() {
   }
   gpu::wait_idle(device_);
   imgui_ui_.shutdown();
-  for (auto& frame : frames_) {
+  for (const auto& frame : frames_) {
     gpu::destroy_command_pool(frame.pool);
     gpu::destroy_gpu_heap(frame.scratch);
   }

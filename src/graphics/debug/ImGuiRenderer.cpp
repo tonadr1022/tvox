@@ -1,8 +1,13 @@
 #include "ImGuiRenderer.hpp"
+#include "NoGraphicsAPI/NoGraphicsAPI.hpp"
+#include "NoGraphicsAPI/types.h"
+#include "NoGraphicsAPIUtility/bump_allocator.hpp"
 #include "core/Assert.hpp"
+#include "graphics/TextureHeap.hpp"
 #include "imgui_shared.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <imgui.h>
 
@@ -17,7 +22,7 @@ Image get_or_create_imgui_font_atlas() {
   return {pixels, static_cast<uint32>(width), static_cast<uint32>(height)};
 }
 
-void draw_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
+void draw_imgui(gpu::CommandBuffer* commands, const gpu::PSO* pipeline, gpu::BumpAllocator& scratch,
                 gpu::uint32x2 extent) {
   static_assert(sizeof(ImDrawVert) == sizeof(ImGuiGPUVertex));
   static_assert(offsetof(ImDrawVert, pos) == offsetof(ImGuiGPUVertex, position));
@@ -29,14 +34,14 @@ void draw_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAlloc
   }
   const auto origin = data->DisplayPos;
   const auto scale = data->FramebufferScale;
-  const float width = static_cast<float>(extent.x), height = static_cast<float>(extent.y);
+  const auto width = static_cast<float>(extent.x), height = static_cast<float>(extent.y);
   gpu::bind_pso(commands, pipeline);
   for (const auto* list : data->CmdLists) {
     if (list->IdxBuffer.empty()) {
       continue;
     }
-    auto vertices = scratch.allocate<ImGuiGPUVertex>(list->VtxBuffer.Size);
-    auto indices = scratch.allocate<ImDrawIdx>(list->IdxBuffer.Size);
+    const auto vertices = scratch.allocate<ImGuiGPUVertex>(list->VtxBuffer.Size);
+    const auto indices = scratch.allocate<ImDrawIdx>(list->IdxBuffer.Size);
     FATAL_IF(!vertices.cpu || !indices.cpu, "ImGui geometry exceeds frame scratch");
     std::memcpy(vertices.cpu, list->VtxBuffer.Data, list->VtxBuffer.size_in_bytes());
     std::memcpy(indices.cpu, list->IdxBuffer.Data, list->IdxBuffer.size_in_bytes());
@@ -60,7 +65,7 @@ void draw_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAlloc
       }
       gpu::set_scissor(commands, {static_cast<int32>(x), static_cast<int32>(y),
                                   static_cast<uint32>(right - x), static_cast<uint32>(bottom - y)});
-      auto root = scratch.allocate_root<ImGuiRoot>();
+      const auto root = scratch.allocate_root<ImGuiRoot>();
       FATAL_IF(!root.cpu, "ImGui roots exceed frame scratch");
       *root.cpu = {.vertices = vertices.gpu,
                    .display_pos = {origin.x, origin.y},

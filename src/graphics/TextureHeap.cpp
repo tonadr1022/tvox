@@ -1,10 +1,19 @@
 #include "TextureHeap.hpp"
+#include "NoGraphicsAPI/NoGraphicsAPI.hpp"
+#include "NoGraphicsAPI/types.h"
+#include "NoGraphicsAPIUtility/upload_queue.hpp"
 #include "core/Assert.hpp"
 #include <NoGraphicsAPIUtility/texture_upload.hpp>
 #include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <expected>
+#include <filesystem>
 #include <format>
 #include <memory>
+#include <span>
+#include <string>
+#include <vector>
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image/stb_image.h"
 
@@ -22,7 +31,7 @@ void TextureHeap::init(gpu::Device* device, gpu::CommandBuffer* commands,
   FATAL_IF(!heap_.owner, "Cannot allocate {} byte texture heap", bytes);
   allocator_.emplace(device, heap_, static_cast<uint32>(descriptions.size()));
   for (const auto& desc : descriptions) {
-    auto placed = allocator_->allocate(desc);
+    const auto placed = allocator_->allocate(desc);
     FATAL_IF(!placed.texture, "Cannot place {}x{} texture", desc.extent.x, desc.extent.y);
     textures_.push_back(placed);
     gpu::initialize_texture(commands, placed.texture);
@@ -55,14 +64,14 @@ std::expected<void, std::string> upload_rgba_mip_chain(gpu::UploadQueue& uploads
                                                        const gpu::TextureDesc& desc,
                                                        const std::filesystem::path& path) {
   int width{}, height{};
-  std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+  const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
       stbi_load(path.c_str(), &width, &height, nullptr, 4), stbi_image_free);
   if (!pixels || width != desc.extent.x || height != desc.extent.y) {
     return std::unexpected(std::format("Cannot decode {}", path.string()));
   }
   auto* data = pixels.get();
   for (uint32 mip = 0; mip < desc.mip_levels; ++mip) {
-    gpu::upload_texture(uploads, texture, desc, {data, size_t(width) * height * 4},
+    gpu::upload_texture(uploads, texture, desc, {data, static_cast<size_t>(width) * height * 4},
                         {.mip_level = mip});
     if (mip + 1 == desc.mip_levels) {
       break;
@@ -122,7 +131,7 @@ std::expected<void, std::string> SampledTextureHeap::initialize_and_upload(
                                   gpu::TextureDescriptorType::sampled);
   }
   gpu::upload_texture(uploads, images[0], descriptions[0],
-                      {atlas.rgba, size_t(atlas.width) * atlas.height * 4});
+                      {atlas.rgba, static_cast<size_t>(atlas.width) * atlas.height * 4});
   for (size_t i = 0; i < paths.size(); ++i) {
     if (auto result = upload_rgba_mip_chain(uploads, images[i + 1], descriptions[i + 1], paths[i]);
         !result) {

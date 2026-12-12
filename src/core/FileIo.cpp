@@ -1,8 +1,16 @@
 #include "core/FileIo.hpp"
 
+#include <cstddef>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <fstream>
+#include <ios>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
 
 namespace core {
 
@@ -40,8 +48,8 @@ std::expected<void, std::string> write_binary_file(const std::filesystem::path& 
   if (!file) {
     return std::unexpected{std::format("Failed to open for write: {}", path.string())};
   }
-  if (data.size() > 0 && !file.write(reinterpret_cast<const char*>(data.data()),
-                                     static_cast<std::streamsize>(data.size()))) {
+  if (!data.empty() && !file.write(reinterpret_cast<const char*>(data.data()),
+                                   static_cast<std::streamsize>(data.size()))) {
     return std::unexpected{std::format("Failed to write: {}", path.string())};
   }
 
