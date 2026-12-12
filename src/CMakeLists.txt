@@ -13,7 +13,6 @@ add_executable(tvox
 )
 add_dependencies(tvox tvox_shaders)
 target_compile_definitions(tvox PRIVATE
-  TVOX_SHADER_DIR="${shader_dir}"
   TVOX_CUBE_PATH="${PROJECT_SOURCE_DIR}/resources/models/Cube/glTF/Cube.gltf"
 )
 target_link_libraries(tvox PRIVATE
@@ -22,6 +21,7 @@ target_link_libraries(tvox PRIVATE
 )
 target_include_directories(tvox PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
+  ${shader_dir}
   ${PROJECT_SOURCE_DIR}/third_party/vendored
   ${PROJECT_SOURCE_DIR}/resources/shaders/passes
 )

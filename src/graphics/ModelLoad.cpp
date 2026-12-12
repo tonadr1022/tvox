@@ -38,7 +38,6 @@ const char* cgltf_result_to_string(cgltf_result result) {
     return "cgltf_result_legacy_gltf";
   case cgltf_result_max_enum:
     return "cgltf_result_max_enum";
-    break;
   }
   return "unknown cgltf result";
 }
@@ -68,57 +67,45 @@ Model load_model(const std::filesystem::path& path) {
     const auto& mesh = data->meshes[mesh_i];
     for (size_t primitive_i = 0; primitive_i < mesh.primitives_count; primitive_i++) {
       const auto& primitive = mesh.primitives[primitive_i];
-      uint32_t vertex_count{};
-      uint32_t vertex_offset_idx = vertices.size();
-
-      const cgltf_accessor* pos_accessor =
-          cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
-      if (pos_accessor) {
-        vertex_count = pos_accessor->count;
-        vertices.resize(vertices.size() + pos_accessor->count);
-        scratch.resize(pos_accessor->count * 4);
-        if (cgltf_num_components(pos_accessor->type) != 3) {
-          continue;
-        }
-        cgltf_accessor_unpack_floats(pos_accessor, scratch.data(), 3 * pos_accessor->count);
-        for (size_t i = 0; i < pos_accessor->count; i++) {
-          vertices[vertex_offset_idx + i].position.x = scratch[i * 3];
-          vertices[vertex_offset_idx + i].position.y = scratch[i * 3 + 1];
-          vertices[vertex_offset_idx + i].position.z = scratch[i * 3 + 2];
-        }
-      } else {
-        continue;
+      const auto* positions = cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
+      const auto* texcoords = cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0);
+      const auto* elements = primitive.indices;
+      FATAL_IF(primitive.type != cgltf_primitive_type_triangles || !positions ||
+                   positions->type != cgltf_type_vec3 || !elements,
+               "Expected indexed triangles in mesh {} primitive {}", mesh_i, primitive_i);
+      FATAL_IF(positions->count > UINT32_MAX - vertices.size() ||
+                   elements->count > UINT32_MAX - indices.size(),
+               "Geometry exceeds 32-bit indexing");
+      const auto vertex_offset_idx = static_cast<uint32_t>(vertices.size());
+      const auto vertex_count = static_cast<uint32_t>(positions->count);
+      vertices.resize(vertices.size() + vertex_count);
+      scratch.resize(positions->count * 3);
+      FATAL_IF(cgltf_accessor_unpack_floats(positions, scratch.data(), scratch.size()) !=
+                   scratch.size(),
+               "Cannot unpack positions");
+      for (size_t i = 0; i < vertex_count; ++i) {
+        vertices[vertex_offset_idx + i].position = {scratch[i * 3], scratch[i * 3 + 1],
+                                                    scratch[i * 3 + 2]};
       }
-
-      const cgltf_accessor* tex_coord_accessor =
-          cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0);
-      if (tex_coord_accessor) {
-
-        if (cgltf_num_components(tex_coord_accessor->type) != 2) {
-          continue;
-        }
-        cgltf_accessor_unpack_floats(tex_coord_accessor, scratch.data(),
-                                     2 * tex_coord_accessor->count);
-        for (size_t i = 0; i < tex_coord_accessor->count; i++) {
-          vertices[vertex_offset_idx + i].uv.x = scratch[i * 2];
-          vertices[vertex_offset_idx + i].uv.y = scratch[i * 2 + 1];
+      if (texcoords) {
+        FATAL_IF(texcoords->type != cgltf_type_vec2 || texcoords->count != vertex_count,
+                 "Invalid texcoords");
+        scratch.resize(texcoords->count * 2);
+        FATAL_IF(cgltf_accessor_unpack_floats(texcoords, scratch.data(), scratch.size()) !=
+                     scratch.size(),
+                 "Cannot unpack texcoords");
+        for (size_t i = 0; i < vertex_count; ++i) {
+          vertices[vertex_offset_idx + i].uv = {scratch[i * 2], scratch[i * 2 + 1]};
         }
       }
-
-      const auto* index_accessor = primitive.indices;
-      uint32_t index_offset_idx{};
-      uint32_t index_count{};
-      if (index_accessor) {
-        index_offset_idx = indices.size();
-        index_count = index_accessor->count;
-        indices.resize(indices.size() + index_accessor->count);
-        ASSERT(cgltf_accessor_unpack_indices(primitive.indices, indices.data() + index_offset_idx,
-                                             sizeof(uint32_t),
-                                             index_accessor->count) == index_accessor->count);
-        for (size_t i = 0; i < index_accessor->count; i++) {
-          indices[index_offset_idx + i] += vertex_offset_idx;
-        }
-      }
+      const auto index_offset_idx = static_cast<uint32_t>(indices.size());
+      const auto index_count = static_cast<uint32_t>(elements->count);
+      indices.resize(indices.size() + index_count);
+      const auto unpacked = cgltf_accessor_unpack_indices(
+          elements, indices.data() + index_offset_idx, sizeof(uint32_t), index_count);
+      FATAL_IF(unpacked != index_count, "Cannot unpack indices");
+      for (size_t i = 0; i < index_count; ++i)
+        indices[index_offset_idx + i] += vertex_offset_idx;
 
       FATAL_IF(!primitive.material, "Expected a textured glTF material");
       model.meshes.emplace_back(Mesh{
@@ -167,14 +154,13 @@ Model load_model(const std::filesystem::path& path) {
           &built_triangles[built_meshlet.triangle_offset], built_meshlet.triangle_count,
           &vertices.front().position.x, vertices.size(), sizeof(Vertex));
 
-      MeshletGPUData& meshlet = model.meshlets.emplace_back(MeshletGPUData{
+      model.meshlets.emplace_back(MeshletGPUData{
           .vertex_offset = static_cast<uint32_t>(model.meshlet_vertices.size()),
           .triangle_offset = static_cast<uint32_t>(model.meshlet_triangles.size()),
           .vertex_count = built_meshlet.vertex_count,
           .triangle_count = built_meshlet.triangle_count,
           .center_radius = {bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius},
       });
-      (void)meshlet;
 
       model.meshlet_vertices.insert(
           model.meshlet_vertices.end(), built_vertices.begin() + built_meshlet.vertex_offset,

@@ -1,9 +1,9 @@
 #include "Renderer.hpp"
+#include "Artifacts.hpp"
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
 #include "post_process_shared.h"
-#include <format>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <imgui.h>
@@ -18,13 +18,12 @@ constexpr auto display_format = gpu::Format::bgra8_unorm;
 struct StageCode {
   std::vector<std::byte> bytes;
   gpu::ShaderStage stage;
-  StageCode(const char* pass, const char* entry, uint32 threads = 1) {
-    auto path = std::filesystem::path(TVOX_SHADER_DIR) / std::format("{}.{}.metallib", pass, entry);
-    auto code = core::read_binary_file(path);
+  explicit StageCode(shaders::Artifact artifact, uint32 threads = 1) {
+    auto code = core::read_binary_file(artifact.path);
     FATAL_IF(!code, "{}", code.error());
     bytes = std::move(*code);
     stage = {.code = {bytes.data(), bytes.size()},
-             .entry_point = entry,
+             .entry_point = artifact.entry,
              .threadgroup_size = {threads, 1, 1}};
   }
 };
@@ -33,9 +32,9 @@ struct StageCode {
 void Renderer::create_pipelines() {
   if (use_mesh_) {
     forward_ = gpu::create_mesh_pso(
-        device_, {.task = StageCode("meshlet", "task_main", MESHLET_TASK_GROUP_SIZE).stage,
-                  .mesh = StageCode("meshlet", "mesh_main", MESHLET_TASK_GROUP_SIZE).stage,
-                  .fragment = StageCode("meshlet", "fs_main").stage,
+        device_, {.task = StageCode(shaders::meshlet_amplification, MESHLET_TASK_GROUP_SIZE).stage,
+                  .mesh = StageCode(shaders::meshlet_mesh, MESHLET_TASK_GROUP_SIZE).stage,
+                  .fragment = StageCode(shaders::meshlet_fragment).stage,
                   .color_targets = {{.format = scene_format}},
                   .depth_format = depth_format});
     if (!forward_) {
@@ -45,19 +44,20 @@ void Renderer::create_pipelines() {
   }
   if (!use_mesh_)
     forward_ =
-        gpu::create_graphics_pso(device_, {.vertex = StageCode("basic_tri", "vs_main").stage,
-                                           .fragment = StageCode("basic_tri", "fs_main").stage,
+        gpu::create_graphics_pso(device_, {.vertex = StageCode(shaders::basic_tri_vertex).stage,
+                                           .fragment = StageCode(shaders::basic_tri_fragment).stage,
                                            .color_targets = {{.format = scene_format}},
                                            .depth_format = depth_format});
   FATAL_IF(!forward_, "Cannot create forward pipeline");
-  post_ = gpu::create_graphics_pso(device_, {.vertex = StageCode("post_process", "vs_main").stage,
-                                             .fragment = StageCode("post_process", "fs_main").stage,
-                                             .color_targets = {{.format = display_format}}});
+  post_ = gpu::create_graphics_pso(device_,
+                                   {.vertex = StageCode(shaders::post_process_vertex).stage,
+                                    .fragment = StageCode(shaders::post_process_fragment).stage,
+                                    .color_targets = {{.format = display_format}}});
   FATAL_IF(!post_, "Cannot create post process pipeline");
   using enum gpu::BlendFactor;
   ui_ = gpu::create_graphics_pso(
-      device_, {.vertex = StageCode("imgui", "vs_main").stage,
-                .fragment = StageCode("imgui", "fs_main").stage,
+      device_, {.vertex = StageCode(shaders::imgui_vertex).stage,
+                .fragment = StageCode(shaders::imgui_fragment).stage,
                 .color_targets = {{.format = display_format,
                                    .blend = {.enabled = true,
                                              .color = {source_alpha, one_minus_source_alpha},
