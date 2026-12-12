@@ -1,7 +1,5 @@
 #pragma once
 
-#include "graphics/ModelLoad.hpp"
-
 #include <SDL3/SDL.h>
 
 namespace gfx {
@@ -24,7 +22,6 @@ public:
 
 private:
   bool initialized_{};
-  int selected_node_{-1};
 };
 
 } // namespace gfx

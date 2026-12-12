@@ -26,6 +26,6 @@ ImGuiVOut vs_main(uint vertex_id: SV_VertexID) {
 [shader("fragment")]
 float4 fs_main(ImGuiVOut input) : SV_Target0 {
   Texture2D<float4> font = gpu_texture<Texture2D<float4>>(g_root.texture_idx);
-  SamplerState sampler = gpu_sampler(0);
+  SamplerState sampler = gpu_sampler(1);
   return input.color * font.Sample(sampler, input.uv);
 }

@@ -1,10 +1,8 @@
 #include "DebugUI.hpp"
 
+#include "core/Assert.hpp"
 #include <backends/imgui_impl_sdl3.h>
 #include <imgui.h>
-#define GLM_ENABLE_EXPERIMENTAL
-#include <glm/gtx/quaternion.hpp>
-#include <glm/trigonometric.hpp>
 
 namespace gfx {
 
@@ -29,7 +27,7 @@ void DebugUI::init(SDL_Window* window) {
   FATAL_IF(!ImGui_ImplSDL3_InitForMetal(window), "Failed to initialize ImGui SDL3 backend");
   initialized_ = true;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-  io.BackendRendererName = "tvox_metal4";
+  io.BackendRendererName = "tvox_NoGraphicsAPI";
   io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
 }
 

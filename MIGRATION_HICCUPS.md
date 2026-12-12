@@ -7,3 +7,5 @@
 5. The old frame wait skipped the first slot reuse and resize wrote the color descriptor twice. Wait per slot and reuse a fixed scene color slot.
 6. The tidy script uses build/compile_commands.json while presets generate build/<preset>/compile_commands.json. Point it at the active build.
 7. NoGraphicsAPI uses Vulkan screen coordinates on Metal and requires 16-byte root strides. Flip projection and UI Y, pad roots and assert sizes.
+8. NoGraphicsAPI has no generateMipmaps command. Build RGBA8 levels in place and stage each through the splitting texture uploader.
+9. The original ImGui path assumed 1x scale and repacked indices. Use framebuffer scale, native index widths and vertex offsets.
