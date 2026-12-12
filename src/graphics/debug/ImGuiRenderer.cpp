@@ -24,15 +24,17 @@ void render_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAll
   static_assert(offsetof(ImDrawVert, uv) == offsetof(ImGuiGPUVertex, uv));
   static_assert(offsetof(ImDrawVert, col) == offsetof(ImGuiGPUVertex, color));
   const auto* data = ImGui::GetDrawData();
-  if (!data || !data->TotalVtxCount)
+  if (!data || !data->TotalVtxCount) {
     return;
+  }
   const auto origin = data->DisplayPos;
   const auto scale = data->FramebufferScale;
   const float width = static_cast<float>(extent.x), height = static_cast<float>(extent.y);
   gpu::bind_pso(commands, pipeline);
   for (const auto* list : data->CmdLists) {
-    if (list->IdxBuffer.empty())
+    if (list->IdxBuffer.empty()) {
       continue;
+    }
     auto vertices = scratch.allocate<ImGuiGPUVertex>(list->VtxBuffer.Size);
     auto indices = scratch.allocate<ImDrawIdx>(list->IdxBuffer.Size);
     FATAL_IF(!vertices.cpu || !indices.cpu, "ImGui geometry exceeds frame scratch");
@@ -40,10 +42,11 @@ void render_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAll
     std::memcpy(indices.cpu, list->IdxBuffer.Data, list->IdxBuffer.size_in_bytes());
     for (const auto& cmd : list->CmdBuffer) {
       if (cmd.UserCallback) {
-        if (cmd.UserCallback == ImDrawCallback_ResetRenderState)
+        if (cmd.UserCallback == ImDrawCallback_ResetRenderState) {
           gpu::bind_pso(commands, pipeline);
-        else
+        } else {
           cmd.UserCallback(list, &cmd);
+        }
         continue;
       }
       const auto clip = cmd.ClipRect;
@@ -51,8 +54,9 @@ void render_imgui(gpu::CommandBuffer* commands, gpu::PSO* pipeline, gpu::BumpAll
       const float y = std::floor(std::clamp((clip.y - origin.y) * scale.y, 0.f, height));
       const float right = std::ceil(std::clamp((clip.z - origin.x) * scale.x, 0.f, width));
       const float bottom = std::ceil(std::clamp((clip.w - origin.y) * scale.y, 0.f, height));
-      if (right <= x || bottom <= y || !cmd.ElemCount)
+      if (right <= x || bottom <= y || !cmd.ElemCount) {
         continue;
+      }
       gpu::set_scissor(commands, {static_cast<int32>(x), static_cast<int32>(y),
                                   static_cast<uint32>(right - x), static_cast<uint32>(bottom - y)});
       auto root = scratch.allocate_root<ImGuiRoot>();

@@ -97,10 +97,11 @@ void App::run(std::optional<uint64_t> max_frames) {
       position += glm::normalize(offset) * (5.f * delta_time);
     }
 
-    if (renderer_.render({.position = position, .forward = forward}))
+    if (renderer_.render({.position = position, .forward = forward})) {
       ++rendered_frames;
-    else
+    } else {
       SDL_Delay(10);
+    }
   }
 
   LINFO("Presented {} frames", rendered_frames);

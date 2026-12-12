@@ -42,12 +42,13 @@ void Renderer::create_pipelines() {
       use_mesh_ = false;
     }
   }
-  if (!use_mesh_)
+  if (!use_mesh_) {
     forward_ =
         gpu::create_graphics_pso(device_, {.vertex = StageCode(shaders::basic_tri_vertex).stage,
                                            .fragment = StageCode(shaders::basic_tri_fragment).stage,
                                            .color_targets = {{.format = scene_format}},
                                            .depth_format = depth_format});
+  }
   FATAL_IF(!forward_, "Cannot create forward pipeline");
   post_ = gpu::create_graphics_pso(device_,
                                    {.vertex = StageCode(shaders::post_process_vertex).stage,
@@ -95,8 +96,9 @@ void Renderer::init(const InitInfo& info) {
 }
 
 void Renderer::release_targets() {
-  if (!color_)
+  if (!color_) {
     return;
+  }
   gpu::destroy_render_view(color_);
   gpu::destroy_render_view(depth_);
   targets_.destroy();
@@ -128,16 +130,19 @@ void Renderer::resize(gpu::CommandBuffer* commands, gpu::uint32x2 extent) {
 
 bool Renderer::render(const CameraInfo& camera) {
   auto& frame = frames_[frame_index_];
-  if (frame.completion.value)
+  if (frame.completion.value) {
     gpu::wait_timeline(frame.completion);
+  }
   gpu::reset_command_pool(frame.pool);
   gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
   auto* commands = gpu::begin_commands(frame.pool);
   auto drawable = gpu::acquire(commands);
-  if (!drawable.render_view)
+  if (!drawable.render_view) {
     return false;
-  if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y)
+  }
+  if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y) {
     resize(commands, drawable.extent);
+  }
 
   debug_ui_.begin_frame();
   ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
@@ -198,8 +203,9 @@ Renderer::~Renderer() {
   shutdown();
 }
 void Renderer::shutdown() {
-  if (!device_)
+  if (!device_) {
     return;
+  }
   gpu::wait_idle(device_);
   debug_ui_.shutdown();
   for (auto& frame : frames_) {

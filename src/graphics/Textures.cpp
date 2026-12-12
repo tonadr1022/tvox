@@ -28,10 +28,12 @@ void TextureSet::init(gpu::Device* device, gpu::CommandBuffer* commands,
   }
 }
 void TextureSet::destroy() {
-  if (!heap_.owner)
+  if (!heap_.owner) {
     return;
-  for (auto& texture : textures_)
+  }
+  for (auto& texture : textures_) {
     allocator_->free(texture);
+  }
   textures_.clear();
   allocator_.reset();
   gpu::destroy_texture_heap(heap_);
@@ -57,8 +59,9 @@ void upload_image(gpu::UploadQueue& uploads, gpu::Texture* texture, const gpu::T
   for (uint32 mip = 0; mip < desc.mip_levels; ++mip) {
     gpu::upload_texture(uploads, texture, desc, {data, size_t(width) * height * 4},
                         {.mip_level = mip});
-    if (mip + 1 == desc.mip_levels)
+    if (mip + 1 == desc.mip_levels) {
       break;
+    }
     const int w = std::max(1, width / 2), h = std::max(1, height / 2);
     for (int y = 0; y < h; ++y) {
       const int top = y * height / h, bottom = (y + 1) * height / h;
@@ -67,9 +70,11 @@ void upload_image(gpu::UploadQueue& uploads, gpu::Texture* texture, const gpu::T
         const int count = (bottom - top) * (right - left);
         for (int c = 0; c < 4; ++c) {
           int sum = 0;
-          for (int j = top; j < bottom; ++j)
-            for (int i = left; i < right; ++i)
+          for (int j = top; j < bottom; ++j) {
+            for (int i = left; i < right; ++i) {
               sum += data[(j * width + i) * 4 + c];
+            }
+          }
           data[(y * w + x) * 4 + c] = static_cast<byte>((sum + count / 2) / count);
         }
       }
@@ -102,13 +107,15 @@ void SampledTextures::init(gpu::Device* device, gpu::CommandPool* pool,
   gpu::end_commands(commands);
   ++completion.value;
   gpu::submit(device, {.commands = {commands}, .completion = completion});
-  for (uint32 i = 0; i < descriptions.size(); ++i)
+  for (uint32 i = 0; i < descriptions.size(); ++i) {
     gpu::write_texture_descriptor(descriptors, font + i, images[i],
                                   gpu::TextureDescriptorType::sampled);
+  }
   gpu::upload_texture(uploads, images[0], descriptions[0],
                       {atlas.rgba, size_t(atlas.width) * atlas.height * 4});
-  for (size_t i = 0; i < paths.size(); ++i)
+  for (size_t i = 0; i < paths.size(); ++i) {
     upload_image(uploads, images[i + 1], descriptions[i + 1], paths[i]);
+  }
 }
 
 void SampledTextures::destroy() {

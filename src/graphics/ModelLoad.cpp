@@ -104,8 +104,9 @@ Model load_model(const std::filesystem::path& path) {
       const auto unpacked = cgltf_accessor_unpack_indices(
           elements, indices.data() + index_offset_idx, sizeof(uint32_t), index_count);
       FATAL_IF(unpacked != index_count, "Cannot unpack indices");
-      for (size_t i = 0; i < index_count; ++i)
+      for (size_t i = 0; i < index_count; ++i) {
         indices[index_offset_idx + i] += vertex_offset_idx;
+      }
 
       FATAL_IF(!primitive.material, "Expected a textured glTF material");
       model.meshes.emplace_back(Mesh{

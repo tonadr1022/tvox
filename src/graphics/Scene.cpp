@@ -39,10 +39,12 @@ void Scene::upload(gpu::Device* device, gpu::UploadQueue& uploads, const Model& 
   std::vector<MeshGPUData> mesh_data;
   std::vector<MaterialGPUData> material_data;
   std::vector<MeshletCandidate> work;
-  for (const auto& material : model.materials)
+  for (const auto& material : model.materials) {
     material_data.push_back({first_image + material.albedo_idx});
-  for (const auto& mesh : model.meshes)
+  }
+  for (const auto& mesh : model.meshes) {
     mesh_data.push_back({mesh.material_idx, mesh.meshlet_base, mesh.meshlet_count});
+  }
   for (const auto& item : model.draws) {
     const auto& mesh = model.meshes.at(item.mesh_idx);
     FATAL_IF(draws.size() >= UINT32_MAX || work.size() > UINT32_MAX - mesh.meshlet_count,
@@ -50,8 +52,9 @@ void Scene::upload(gpu::Device* device, gpu::UploadQueue& uploads, const Model& 
     const auto id = static_cast<uint32>(draws.size());
     instance_data.push_back({.transform = shader_matrix(item.transform), .mesh_id = item.mesh_idx});
     draws.push_back({mesh.index_offset_idx, mesh.index_count});
-    for (uint32 i = 0; i < mesh.meshlet_count; ++i)
+    for (uint32 i = 0; i < mesh.meshlet_count; ++i) {
       work.push_back({id, mesh.meshlet_base + i});
+    }
   }
   candidate_count = static_cast<uint32>(work.size());
 

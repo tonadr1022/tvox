@@ -25,8 +25,9 @@ std::expected<Options, std::string> parse_args(int argc, char** argv) {
     std::string_view value;
 
     if (arg == "--scene") {
-      if (++i == argc || !options.scene.empty() || !*argv[i])
+      if (++i == argc || !options.scene.empty() || !*argv[i]) {
         return std::unexpected{"--scene requires one glTF path"};
+      }
       options.scene = argv[i];
       continue;
     }

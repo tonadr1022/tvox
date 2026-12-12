@@ -39,5 +39,5 @@ if ((${#files[@]} == 0)); then
 fi
 
 clang-tidy -p "$build_dir" \
-  --checks='-*,modernize-use-constexpr,readability-identifier-naming' \
+  --checks='-*,modernize-use-constexpr,readability-braces-around-statements,readability-identifier-naming' \
   --header-filter="^$repo_root/src/.*" "${files[@]}"
