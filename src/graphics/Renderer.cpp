@@ -48,7 +48,7 @@ void Renderer::create_graphics_pipelines() {
   auto& forward = pipelines_[static_cast<size_t>(Pipeline::Forward)];
   auto& post_process = pipelines_[static_cast<size_t>(Pipeline::PostProcess)];
   auto& imgui = pipelines_[static_cast<size_t>(Pipeline::ImGui)];
-  if (use_mesh_) {
+  if (use_mesh_shaders_) {
     forward = gpu::create_mesh_pso(
         device_, {.task = StageCode(shaders::meshlet_amplification, MESHLET_TASK_GROUP_SIZE).stage,
                   .mesh = StageCode(shaders::meshlet_mesh, MESHLET_TASK_GROUP_SIZE).stage,
@@ -57,10 +57,10 @@ void Renderer::create_graphics_pipelines() {
                   .depth_format = depth_format});
     if (!forward) {
       LWARN("Mesh pipeline unavailable, using indexed geometry");
-      use_mesh_ = false;
+      use_mesh_shaders_ = false;
     }
   }
-  if (!use_mesh_) {
+  if (!use_mesh_shaders_) {
     forward =
         gpu::create_graphics_pso(device_, {.vertex = StageCode(shaders::basic_tri_vertex).stage,
                                            .fragment = StageCode(shaders::basic_tri_fragment).stage,
@@ -89,6 +89,9 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
   if (!model) {
     return std::unexpected(model.error());
   }
+#ifndef __AAPLE__
+  FATAL("TODO support linux windows when adding vulkan support");
+#endif
   view_ = SDL_Metal_CreateView(info.window);
   FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
   const auto device_init =
@@ -96,30 +99,30 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
   device_ = device_init.device;
   FATAL_IF(!device_, "NoGraphicsAPI device creation failed ({})",
            static_cast<int>(device_init.error));
-  latest_.semaphore = gpu::create_timeline_semaphore(device_);
-  FATAL_IF(!latest_.semaphore, "Cannot create frame timeline");
+  latest_timeline_pt_.semaphore = gpu::create_timeline_semaphore(device_);
+  FATAL_IF(!latest_timeline_pt_.semaphore, "Cannot create frame timeline");
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024));
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
-  use_mesh_ = info.enable_mesh_shaders;
+  use_mesh_shaders_ = info.enable_mesh_shaders;
   create_graphics_pipelines();
   imgui_ui_.init(info.window);
   gpu::UploadQueue uploads(device_);
   FATAL_IF(!uploads.valid(), "Cannot create staging queue");
-  if (auto result =
-          sampled_textures_.initialize_and_upload(device_, frames_[0].pool, latest_, uploads,
-                                                  get_or_create_imgui_font_atlas(), model->images);
+  if (auto result = sampled_textures_.initialize_and_upload(
+          device_, frames_[0].pool, latest_timeline_pt_, uploads, get_or_create_imgui_font_atlas(),
+          model->images);
       !result) {
     return result;
   }
   upload_static_model(uploads, *model);
   uploads.wait();
-  gpu::wait_timeline(latest_);
+  gpu::wait_timeline(latest_timeline_pt_);
   LINFO("{} | {} | {} | {} draws, {} candidates", gpu::get_device_caps(device_).device_name,
-        info.model_path.string(), use_mesh_ ? "task/mesh" : "indexed", resident_.draws.size(),
-        resident_.data.candidate_count);
+        info.model_path.string(), use_mesh_shaders_ ? "task/mesh" : "indexed",
+        resident_.draws.size(), resident_.data.candidate_count);
   return {};
 }
 
@@ -136,7 +139,7 @@ void Renderer::release_render_target_textures() {
 
 void Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint32x2 extent) {
   if (color_) {
-    gpu::wait_timeline(latest_);
+    gpu::wait_timeline(latest_timeline_pt_);
     release_render_target_textures();
   }
   const gpu::uint32x3 size{extent.x, extent.y, 1};
@@ -176,7 +179,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   imgui_ui_.begin_frame();
   ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
   if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::Text("%s  %u x %u", use_mesh_ ? "Task / mesh" : "Indexed", extent_.x, extent_.y);
+    ImGui::Text("%s  %u x %u", use_mesh_shaders_ ? "Task / mesh" : "Indexed", extent_.x, extent_.y);
     ImGui::Text("%zu instances, %u meshlet candidates", resident_.draws.size(),
                 resident_.data.candidate_count);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
@@ -224,9 +227,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
   gpu::end_render_pass(commands);
   gpu::end_commands(commands);
-  ++latest_.value;
-  gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_});
-  frame.completion = latest_;
+  ++latest_timeline_pt_.value;
+  gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_timeline_pt_});
+  frame.completion = latest_timeline_pt_;
   frame_index_ = (frame_index_ + 1) % frames_.size();
   return true;
 }
@@ -250,7 +253,7 @@ void Renderer::shutdown() {
   sampled_textures_.destroy();
   release_render_target_textures();
   gpu::destroy_gpu_heap(resident_.geometry);
-  gpu::destroy_timeline_semaphore(latest_.semaphore);
+  gpu::destroy_timeline_semaphore(latest_timeline_pt_.semaphore);
   gpu::destroy_device(device_);
   device_ = nullptr;
   SDL_Metal_DestroyView(view_);

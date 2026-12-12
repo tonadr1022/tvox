@@ -48,10 +48,12 @@ private:
     gpu::GpuHeap scratch{};
     gpu::TimelinePoint completion{};
   };
+
   struct DrawItem {
     uint32 first_index;
     uint32 index_count;
   };
+
   struct ResidentModel {
     gpu::GpuHeap geometry{};
     gpu::GpuRange indices{};
@@ -71,18 +73,22 @@ private:
   ImGuiUI imgui_ui_;
   std::array<Frame, 2> frames_{};
   size_t frame_index_{};
-  gpu::TimelinePoint latest_{};
+  gpu::TimelinePoint latest_timeline_pt_{};
   ResidentModel resident_;
   SampledTextureHeap sampled_textures_;
   TextureHeap render_targets_;
   gpu::uint32x2 extent_{};
   gpu::RenderView* color_{};
   gpu::RenderView* depth_{};
+
   enum class Pipeline : size_t { Forward, PostProcess, ImGui, Count };
+
   std::array<gpu::PSO*, static_cast<size_t>(Pipeline::Count)> pipelines_{};
+
   gpu::PSO* get_pipeline(Pipeline id) const {
     return pipelines_[static_cast<size_t>(id)];
   }
-  bool use_mesh_{};
+
+  bool use_mesh_shaders_{};
 };
 } // namespace gfx

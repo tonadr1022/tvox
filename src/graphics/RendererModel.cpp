@@ -115,7 +115,7 @@ void Renderer::draw_static_model(gpu::CommandBuffer* commands, gpu::BumpAllocato
   const StaticModel& data = resident_.data;
   const auto& draws = resident_.draws;
   const auto transform = to_shader_matrix(view_projection);
-  if (use_mesh_) {
+  if (use_mesh_shaders_) {
     const auto root = scratch.allocate_root<MeshletPassRoot>();
     FATAL_IF(!root.cpu, "No room for mesh root");
     *root.cpu = {.view_proj = transform,
