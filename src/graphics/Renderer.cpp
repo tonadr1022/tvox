@@ -4,6 +4,7 @@
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
+#include "debug/MetalHud.hpp"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include <glm/ext/matrix_clip_space.hpp>
@@ -166,6 +167,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     ImGui::Text("%zu instances, %u meshlet candidates", resident_.draws.size(),
                 resident_.data.candidate_count);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
+    draw_metal_hud_toggle(view_);
   }
   ImGui::End();
   imgui_ui_.end_frame();

@@ -10,11 +10,13 @@ cmake --preset Release
 ./build_run.sh --model resources/models/Sponza/glTF/Sponza.gltf --frames 200
 ```
 
-Cube is the default. [Sponza is optional](../resources/models/README.md). The runner uses Release and enables Metal validation. Set `MTL_HUD_ENABLED=0` to hide the HUD.
+Cube is the default. [Sponza is optional](../resources/models/README.md). The runner uses Release and enables Metal validation. Bounded `--frames` runs skip the Metal HUD. Interactive runs load it and expose a **Metal HUD** checkbox in ImGui. Set `MTL_HUD_ENABLED=0` or `1` before launch to override either default.
 
 ## Iteration
 
 The last configured Ninja preset selects `build/active` for clangd, tidy and shader compilation. Override it with `./scripts/tidy.sh -p build/Debug src/main.cpp` or `TVOX_BUILD_DIR=build/Debug`.
+
+Run `pre-commit run clang-tidy` (or `uvx pre-commit run clang-tidy`) to check only staged source files and headers. The hook checks naming, braces, constexpr and increments in conditions. To run the full project rules on a single file without diagnostics from included headers, use `clang-tidy -p build/active --header-filter='^$' src/main.cpp`.
 
 With shared SDL, CMake looks for `ld64.mold` or `mold-macho` in `build/tools` and PATH. Use `-DTVOX_MOLD_MACHO=/path/to/ld64.mold` to select a Mach-O build explicitly. Static SDL and machines without mold use Apple’s linker.
 

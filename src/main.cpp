@@ -2,11 +2,14 @@
 
 #include <charconv>
 #include <cstdint>
+#include <exception>
 #include <expected>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace {
 struct Options {
@@ -15,7 +18,7 @@ struct Options {
   std::filesystem::path model_path;
 };
 
-std::expected<Options, std::string> parse_args(int argc, char** argv) {
+std::expected<Options, std::string> parse_args(int argc, const char* const* argv) {
   Options options;
   std::optional<uint64_t> frame_limit;
   bool mesh_shader_option_seen{};
@@ -25,7 +28,8 @@ std::expected<Options, std::string> parse_args(int argc, char** argv) {
     std::string_view value;
 
     if (arg == "--model") {
-      if (++i == argc || !options.model_path.empty() || !*argv[i] ||
+      ++i;
+      if (i == argc || !options.model_path.empty() || !*argv[i] ||
           std::string_view(argv[i]).starts_with("--")) {
         return std::unexpected{"--model requires one glTF path"};
       }
@@ -33,7 +37,8 @@ std::expected<Options, std::string> parse_args(int argc, char** argv) {
       continue;
     }
     if (arg == option) {
-      if (++i == argc) {
+      ++i;
+      if (i == argc) {
         return std::unexpected{"--frames requires a positive integer"};
       }
       value = argv[i];
@@ -73,7 +78,7 @@ std::expected<Options, std::string> parse_args(int argc, char** argv) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char* argv[]) try {
   auto args = parse_args(argc, argv);
   if (!args) {
     std::cerr << args.error() << '\n';
@@ -86,4 +91,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   app.run(args->frame_limit);
+} catch (const std::exception& error) {
+  std::cerr << error.what() << '\n';
+  return 1;
 }

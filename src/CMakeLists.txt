@@ -9,6 +9,7 @@ add_executable(tvox
   graphics/TextureHeap.cpp
   graphics/debug/ImGuiUI.cpp
   graphics/debug/ImGuiRenderer.cpp
+  graphics/debug/MetalHud.mm
   graphics/ModelLoad.cpp
 )
 add_dependencies(tvox tvox_shaders)

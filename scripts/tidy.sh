@@ -19,29 +19,31 @@ if [[ ! -f "$build_dir/compile_commands.json" ]]; then
   exit 1
 fi
 
+# pre-commit passes the staged paths. Only an explicit no-argument run scans src.
 files=()
-has_header=false
+shared_headers=()
 for file in "$@"; do
   case "$file" in
-    *.h|*.hh|*.hpp|*.hxx) has_header=true ;;
-    *.c|*.cc|*.cpp|*.cxx|*.m|*.mm) files+=("$file") ;;
+    resources/shaders/passes/*.h|*/resources/shaders/passes/*.h) shared_headers+=("$file") ;;
+    *.c|*.cc|*.cpp|*.cxx|*.m|*.mm|*.h|*.hh|*.hpp|*.hxx) files+=("$file") ;;
     *) echo "unsupported clang-tidy input: $file" >&2; exit 2 ;;
   esac
 done
-
-if ((${#files[@]} == 0)) || [[ "$has_header" == true ]]; then
-  files=()
+if (( $# == 0 )); then
   while IFS= read -r -d '' file; do
     files+=("$file")
   done < <(find src -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' \
     -o -name '*.m' -o -name '*.mm' \) -print0)
 fi
 
-if ((${#files[@]} == 0)); then
-  echo "no translation units found" >&2
-  exit 1
+# Keep the commit gate focused. The editor uses the broader .clang-tidy policy.
+checks='-*,bugprone-inc-dec-in-conditions,modernize-use-constexpr,readability-braces-around-statements,readability-identifier-naming'
+options=(--quiet --checks="$checks" --header-filter="^$repo_root/src/.*")
+if (( ${#files[@]} )); then
+  clang-tidy -p "$build_dir" "${options[@]}" "${files[@]}"
 fi
-
-clang-tidy -p "$build_dir" \
-  --checks='-*,modernize-use-constexpr,readability-braces-around-statements,readability-identifier-naming' \
-  --header-filter="^$repo_root/src/.*" "${files[@]}"
+if (( ${#shared_headers[@]} )); then
+  # The compile database infers C flags from SDL for .h files shared with Slang.
+  clang-tidy "${options[@]}" "${shared_headers[@]}" -- -x c++-header -std=c++23 \
+    -Ithird_party/NoGraphicsAPI/include -Ithird_party/NoGraphicsAPI/utility/include
+fi
