@@ -18,8 +18,8 @@ resources/ -> shaders, models, shader_cache, etc.
 - Run `./scripts/format.sh <files>` and `./scripts/tidy.sh <files>` on edited C/C++ files.
 - Install optional pre-commit hooks with `./scripts/install-hooks.sh`; stage formatter changes before committing.
 
-## Pull request reviews
+## Keep context small
 
-- Start with `./scripts/pr-comments.sh` for compact, unresolved inline threads and replies on the current branch. Requires authenticated `gh` and `jq`.
-- Pass a PR number to select another PR. Use `--all` to include resolved threads and `--json` for thread IDs, exact text and comment URLs. Filter locally with `jq` before printing.
-- For a full review, also check PR conversation and review summaries with `gh pr view --json comments,reviews --jq '(.comments[], .reviews[]) | select(.body != "") | .body'`. These are separate from inline threads.
+- For inline PR feedback, use `gh api graphql --paginate` with a minimal `reviewThreads` query. Include replies and check for additional pages. For full reviews, also check `gh pr view --json comments,reviews`.
+- Cache results locally during the task. Use `jq` to print only unresolved paths, lines and comment text by default. Refresh when checking for changes or verifying resolutions.
+- Use `rg` and targeted line ranges to inspect relevant code. Capture long build and test logs locally and show only failures and concise summaries.
