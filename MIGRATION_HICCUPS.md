@@ -12,3 +12,6 @@
 10. Initial build caught stale App initialization and a missing texture_upload.hpp include. The splitting upload function is separate from UploadQueue.
 11. git apply returned success inside the build tree but skipped PR 23 under the enclosing repository. Use patch -p1 and check the resulting shader hash.
 12. Metal HUD prints duplicate metric and menu warnings. The linker also reports duplicate libc++ flags.
+13. The original patch included a whitespace-only context line flagged by git diff --check. Regenerate with one context line and verify the same patched hash.
+14. The old glTF importer unpacked indices inside an assertion and narrowed offsets before validation. Unpack unconditionally and check 32-bit ranges.
+15. Old roadmap links pointed into deleted renderer and shader directories. Refresh them alongside the migration.
