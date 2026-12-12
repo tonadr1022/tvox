@@ -1,5 +1,6 @@
 #include "Textures.hpp"
 #include "core/Assert.hpp"
+#include <NoGraphicsAPIUtility/texture_upload.hpp>
 #include <algorithm>
 #include <bit>
 #include <memory>

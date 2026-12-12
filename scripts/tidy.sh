@@ -9,8 +9,9 @@ if ! command -v clang-tidy >/dev/null 2>&1; then
   exit 127
 fi
 
-if [[ ! -f build/compile_commands.json ]]; then
-  echo "build/compile_commands.json is missing; configure the project first" >&2
+build_dir="${TVOX_BUILD_DIR:-build/Release}"
+if [[ ! -f "$build_dir/compile_commands.json" ]]; then
+  echo "$build_dir/compile_commands.json is missing; configure the project first" >&2
   exit 1
 fi
 
@@ -37,6 +38,6 @@ if ((${#files[@]} == 0)); then
   exit 1
 fi
 
-clang-tidy -p build \
+clang-tidy -p "$build_dir" \
   --checks='-*,modernize-use-constexpr,readability-identifier-naming' \
   --header-filter="^$repo_root/src/.*" "${files[@]}"

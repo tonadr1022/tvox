@@ -1,7 +1,7 @@
 #include "App.hpp"
 
 #include "core/Logger.hpp"
-#include "core/Paths.hpp"
+
 #include "graphics/Renderer.hpp"
 #include "platform/Window.hpp"
 
@@ -12,8 +12,8 @@
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 
-App::App(bool mesh_shaders_enabled)
-    : window_(create_window()), mesh_shaders_enabled_(mesh_shaders_enabled) {
+App::App(bool mesh_shaders_enabled, const std::filesystem::path& scene)
+    : default_scene_(scene.empty()) {
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     LINFO("failed to initialize SDL: {}", SDL_GetError());
     std::exit(1);
@@ -21,26 +21,16 @@ App::App(bool mesh_shaders_enabled)
 
   window_.init();
 
-  const std::filesystem::path project_root = core::resolve_project_root();
-  FATAL_IF(project_root.empty(),
-           "could not locate project root (resources/shaders); shaders will not cook");
-  LINFO("project root: {}", project_root.string());
-
-  auto resources_root = project_root / "resources";
-
-  renderer_.init(gfx::Renderer::InitInfo{
-      .window = window_.get_window(),
-      .shader_root = resources_root / "shaders",
-      .cache_root = resources_root / "shader_cache",
-      .enable_mesh_shaders = mesh_shaders_enabled_,
-  });
+  renderer_.init({.window = window_.get_window(),
+                  .scene = default_scene_ ? std::filesystem::path(TVOX_CUBE_PATH) : scene,
+                  .enable_mesh_shaders = mesh_shaders_enabled});
 }
 
 void App::run(std::optional<uint64_t> max_frames) {
   bool shutdown_requested{};
   uint64_t rendered_frames{};
 
-  glm::vec3 position{0, 2, 0};
+  glm::vec3 position = default_scene_ ? glm::vec3{0, 0.6f, 4} : glm::vec3{0, 2, 0};
   float yaw = -90.f;
   float pitch = -8.f;
   bool mouse_look{};
@@ -107,15 +97,18 @@ void App::run(std::optional<uint64_t> max_frames) {
       position += glm::normalize(offset) * (5.f * delta_time);
     }
 
-    renderer_.render({.position = position, .forward = forward});
-    ++rendered_frames;
+    if (renderer_.render({.position = position, .forward = forward}))
+      ++rendered_frames;
+    else
+      SDL_Delay(10);
   }
 
+  LINFO("Presented {} frames", rendered_frames);
   shutdown();
 }
 
 void App::shutdown() {
-  renderer_.shutdown_debug_ui();
+  renderer_.shutdown();
   window_.shutdown();
   SDL_Quit();
 }

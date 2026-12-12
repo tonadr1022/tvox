@@ -1,3 +1,7 @@
 build/
+# Existing checkouts may retain the pre-migration compiler and allocator sources.
+third_party/slang/
+third_party/json/
+third_party/OffsetAllocator/
 third_party/shader_libs/bin/*.dylib
 resources/shader_cache/

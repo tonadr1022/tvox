@@ -1,7 +1,5 @@
 add_subdirectory(SDL)
-add_subdirectory(metal-cpp)
 add_subdirectory(glm)
-add_subdirectory(OffsetAllocator)
 add_subdirectory(meshoptimizer EXCLUDE_FROM_ALL)
 
 add_library(imgui STATIC
@@ -17,36 +15,19 @@ target_link_libraries(imgui PUBLIC SDL3::SDL3)
 add_library(cgltf INTERFACE)
 target_include_directories(cgltf INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cgltf)
 
-set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-set(JSON_Install OFF CACHE BOOL "" FORCE)
-add_subdirectory(json)
-
-# Slang: slim Metal cook path. Nested externals are initialized selectively —
-# see third_party/init_slang_externals.sh (do not `git submodule update --recursive`).
-set(SLANG_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_GFX OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGD OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGC OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGI OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGRT OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_REPLAYER OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_RECORD_REPLAY OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANG_RHI OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_DXIL OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANG_GLSLANG OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANG_PROXY OFF CACHE BOOL "" FORCE)
-set(SLANG_LIB_TYPE SHARED CACHE STRING "" FORCE)
-add_subdirectory(slang)
 
 # petafab includes the public shader compiler and Metal synchronization fixes.
 # Backport only the shader change from sebbbi/NoGraphicsAPI#23 (5083bb1).
 include(FetchContent)
-find_package(Git REQUIRED)
+find_program(PATCH_EXECUTABLE patch REQUIRED)
 FetchContent_Declare(NoGraphicsAPI
   URL https://codeload.github.com/sebbbi/NoGraphicsAPI/tar.gz/ee7545df613e9337c67088e2d2c7f3dd6c4f198e
   URL_HASH SHA256=4960c95dc9533b5aa6bca6d470d6b69f5490c647643ac40b31555d03d26e1722
-  PATCH_COMMAND "${GIT_EXECUTABLE}" apply "${PROJECT_SOURCE_DIR}/cmake/nographicsapi-pr23.patch"
+  PATCH_COMMAND "${PATCH_EXECUTABLE}" -p1 -i "${PROJECT_SOURCE_DIR}/cmake/nographicsapi-pr23.patch"
   EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(NoGraphicsAPI)
+file(SHA256 "${nographicsapi_SOURCE_DIR}/include/NoGraphicsAPI/shader.slang" shader_hash)
+if(NOT shader_hash STREQUAL "2760ec5a01f39a347cd0c2b6ff86d7c1da04aa46fc9e389af461e247a1bdae77")
+  message(FATAL_ERROR "Unexpected NoGraphicsAPI shader ABI. Check the petafab pin and PR 23 patch.")
+endif()

@@ -9,3 +9,6 @@
 7. NoGraphicsAPI uses Vulkan screen coordinates on Metal and requires 16-byte root strides. Flip projection and UI Y, pad roots and assert sizes.
 8. NoGraphicsAPI has no generateMipmaps command. Build RGBA8 levels in place and stage each through the splitting texture uploader.
 9. The original ImGui path assumed 1x scale and repacked indices. Use framebuffer scale, native index widths and vertex offsets.
+10. Initial build caught stale App initialization and a missing texture_upload.hpp include. The splitting upload function is separate from UploadQueue.
+11. git apply returned success inside the build tree but skipped PR 23 under the enclosing repository. Use patch -p1 and check the resulting shader hash.
+12. Metal HUD prints duplicate metric and menu warnings. The linker also reports duplicate libc++ flags.

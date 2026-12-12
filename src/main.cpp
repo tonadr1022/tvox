@@ -12,6 +12,7 @@ namespace {
 struct Options {
   std::optional<uint64_t> frame_limit;
   bool mesh_shaders_enabled{true};
+  std::filesystem::path scene;
 };
 
 std::expected<Options, std::string> parse_args(int argc, char** argv) {
@@ -23,6 +24,12 @@ std::expected<Options, std::string> parse_args(int argc, char** argv) {
     constexpr std::string_view option{"--frames"};
     std::string_view value;
 
+    if (arg == "--scene") {
+      if (++i == argc || !options.scene.empty() || !*argv[i])
+        return std::unexpected{"--scene requires one glTF path"};
+      options.scene = argv[i];
+      continue;
+    }
     if (arg == option) {
       if (++i == argc) {
         return std::unexpected{"--frames requires a positive integer"};
@@ -45,7 +52,8 @@ std::expected<Options, std::string> parse_args(int argc, char** argv) {
       mesh_shader_option_seen = true;
       continue;
     } else {
-      return std::unexpected{"usage: tvox [--frames count] [--mesh-shaders[=on|off]]"};
+      return std::unexpected{
+          "usage: tvox [--scene path] [--frames count] [--mesh-shaders[=on|off]]"};
     }
 
     uint64_t frames{};
@@ -70,6 +78,6 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  App app{args->mesh_shaders_enabled};
+  App app{args->mesh_shaders_enabled, args->scene};
   app.run(args->frame_limit);
 }

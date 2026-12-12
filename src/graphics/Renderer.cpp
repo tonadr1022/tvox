@@ -1,439 +1,220 @@
 #include "Renderer.hpp"
-
-#include "forward_pass_shared.h"
-
+#include "core/FileIo.hpp"
 #include "core/Logger.hpp"
-#include "glm/ext/matrix_clip_space.hpp"
-#include "glm/ext/matrix_transform.hpp"
-#include "graphics/ModelLoad.hpp"
-#include "graphics/rhi/CmdEncoder.hpp"
-#include "graphics/rhi/Device.hpp"
-#include "graphics/rhi/Graphics.hpp"
-#include "graphics/rhi/ShaderType.hpp"
-#include "graphics/shaders/TechniqueRegistry.hpp"
-#include "instance_data_shared.h"
-#include "meshlet_pass_shared.h"
+#include "debug/ImGuiRenderer.hpp"
 #include "post_process_shared.h"
-#include "util/StopWatch.hpp"
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <glm/mat4x4.hpp>
-#include <glm/vec3.hpp>
-#include <limits>
-#include <span>
-
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_video.h>
+#include <format>
+#include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
+#include <imgui.h>
 
 namespace gfx {
-
-using namespace rhi;
-
 namespace {
+constexpr auto scene_format = gpu::Format::rgba32_float;
+constexpr auto depth_format = gpu::Format::d32_float;
+constexpr auto display_format = gpu::Format::bgra8_unorm;
 
-template <typename T>
-void upload_gpu_buffer(rhi::Device& device, UploadQueue& upload_queue, std::vector<T>& data,
-                       rhi::Buffer& buffer) {
-  static_assert(std::is_trivially_copyable_v<T>);
-  const size_t byte_size = std::max(data.size() * sizeof(T), sizeof(T));
-  FATAL_IF(
-      !device.create_buffer({.size = byte_size, .memory_type = rhi::MemoryType::GpuOnly}, buffer),
-      "Failed to create GPU scene buffer");
-  if (!data.empty()) {
-    upload_queue.upload_to_buffer(
-        buffer, 0,
-        std::span<std::byte>{reinterpret_cast<std::byte*>(data.data()), data.size() * sizeof(T)});
+// Keep the backing storage alive until the synchronous PSO creation call returns.
+struct StageCode {
+  std::vector<std::byte> bytes;
+  gpu::ShaderStage stage;
+  StageCode(const char* pass, const char* entry, uint32 threads = 1) {
+    auto path = std::filesystem::path(TVOX_SHADER_DIR) / std::format("{}.{}.metallib", pass, entry);
+    auto code = core::read_binary_file(path);
+    FATAL_IF(!code, "{}", code.error());
+    bytes = std::move(*code);
+    stage = {.code = {bytes.data(), bytes.size()},
+             .entry_point = entry,
+             .threadgroup_size = {threads, 1, 1}};
   }
-}
-
-std::array<glm::vec4, 6> make_frustum_planes(const glm::mat4& view_projection) {
-  const auto row = [&view_projection](size_t row_idx) {
-    return glm::vec4{view_projection[0][row_idx], view_projection[1][row_idx],
-                     view_projection[2][row_idx], view_projection[3][row_idx]};
-  };
-  const glm::vec4 row0 = row(0);
-  const glm::vec4 row1 = row(1);
-  const glm::vec4 row2 = row(2);
-  const glm::vec4 row3 = row(3);
-  std::array<glm::vec4, 6> planes{
-      row3 + row0, row3 - row0, row3 + row1, row3 - row1, row3 + row2, row3 - row2,
-  };
-  for (glm::vec4& plane : planes) {
-    const float normal_length = glm::length(glm::vec3{plane});
-    FATAL_IF(normal_length <= 0.0f, "Invalid camera frustum plane");
-    plane /= normal_length;
-  }
-  return planes;
-}
-
-const ShaderTechniqueDesc::StageDesc* find_stage(const ShaderTechniqueDesc& tech,
-                                                 ShaderType stage) {
-  for (const ShaderTechniqueDesc::StageDesc& desc : tech.stages) {
-    if (desc.stage == stage) {
-      return &desc;
-    }
-  }
-  return nullptr;
-}
-
+};
 } // namespace
 
-Renderer::Renderer() = default;
-Renderer::~Renderer() = default;
+void Renderer::create_pipelines() {
+  if (use_mesh_) {
+    forward_ = gpu::create_mesh_pso(
+        device_, {.task = StageCode("meshlet", "task_main", MESHLET_TASK_GROUP_SIZE).stage,
+                  .mesh = StageCode("meshlet", "mesh_main", MESHLET_TASK_GROUP_SIZE).stage,
+                  .fragment = StageCode("meshlet", "fs_main").stage,
+                  .color_targets = {{.format = scene_format}},
+                  .depth_format = depth_format});
+    if (!forward_) {
+      LWARN("Mesh pipeline unavailable, using indexed geometry");
+      use_mesh_ = false;
+    }
+  }
+  if (!use_mesh_)
+    forward_ =
+        gpu::create_graphics_pso(device_, {.vertex = StageCode("basic_tri", "vs_main").stage,
+                                           .fragment = StageCode("basic_tri", "fs_main").stage,
+                                           .color_targets = {{.format = scene_format}},
+                                           .depth_format = depth_format});
+  FATAL_IF(!forward_, "Cannot create forward pipeline");
+  post_ = gpu::create_graphics_pso(device_, {.vertex = StageCode("post_process", "vs_main").stage,
+                                             .fragment = StageCode("post_process", "fs_main").stage,
+                                             .color_targets = {{.format = display_format}}});
+  FATAL_IF(!post_, "Cannot create post process pipeline");
+  using enum gpu::BlendFactor;
+  ui_ = gpu::create_graphics_pso(
+      device_, {.vertex = StageCode("imgui", "vs_main").stage,
+                .fragment = StageCode("imgui", "fs_main").stage,
+                .color_targets = {{.format = display_format,
+                                   .blend = {.enabled = true,
+                                             .color = {source_alpha, one_minus_source_alpha},
+                                             .alpha = {one, one_minus_source_alpha}}}}});
+  FATAL_IF(!ui_, "Cannot create ImGui pipeline");
+}
 
 void Renderer::init(const InitInfo& info) {
-  window_ = info.window;
-
-  device_ = make_device();
-  device_->init({
-      .desired_generic_queue_count = 1,
-      .desired_compute_only_queue_count = 0,
-      .desired_copy_only_queue_count = 1,
-  });
-
-  mesh_shaders_enabled_ = device_->get_device_caps().mesh_shaders;
-  LINFO("mesh shaders: {}", mesh_shaders_enabled_ ? "available" : "unavailable");
-
-  upload_queue_.init(device_.get(), 128ull * 1024 * 1024, 10);
-
-  texture_descriptor_index_allocator_.init(
-      512); // TODO: don't hardcode this. might need to make desc heap public
-
-  device_->create_timeline_semaphore(latest_completion_sema_.sema);
-
-  {
-    int w{}, h{};
-    SDL_GetWindowSize(window_, &w, &h);
-    device_->create_swapchain(
-        {.width = static_cast<uint32_t>(w), .height = static_cast<uint32_t>(h)}, window_,
-        swapchain_);
-    recreate_textures();
+  view_ = SDL_Metal_CreateView(info.window);
+  FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
+  auto result =
+      gpu::create_device({.window = SDL_Metal_GetLayer(view_), .swapchain_format = display_format});
+  device_ = result.device;
+  FATAL_IF(!device_, "NoGraphicsAPI device creation failed ({})", static_cast<int>(result.error));
+  latest_.semaphore = gpu::create_timeline_semaphore(device_);
+  FATAL_IF(!latest_.semaphore, "Cannot create frame timeline");
+  for (auto& frame : frames_) {
+    frame.pool = gpu::create_command_pool(device_);
+    frame.scratch = gpu::create_gpu_heap(device_, 10 * 1024 * 1024);
+    FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
-
-  FATAL_IF(info.shader_root.empty(), "shader_root is empty");
-  FATAL_IF(info.cache_root.empty(), "cache_root is empty");
-  shader_cache_.emplace(ShaderCache::CacheRoots{
-      .shader_root = info.shader_root,
-      .cache_root = info.cache_root,
-  });
-
-  reload_shaders();
-
-  for (auto& cmd_pool : cmd_pools_) {
-    device_->create_cmd_pool(cmd_pool, 0);
-  }
-
-  {
-    StopwatchStdout sw{"loaded model in:"};
-    models_.emplace_back(load_model(*device_, upload_queue_, texture_descriptor_index_allocator_,
-                                    "/Users/tony/models3/Models/Sponza/glTF/Sponza.gltf"));
-  }
-
-  std::vector<Vertex> packed_vertices;
-  std::vector<uint32_t> packed_indices;
-  std::vector<InstanceGPUData> instance_gpu_data;
-  std::vector<MeshGPUData> mesh_gpu_data;
-  std::vector<MaterialGPUData> material_gpu_data;
-  std::vector<MeshletGPUData> meshlet_gpu_data;
-  std::vector<uint32_t> meshlet_vertex_data;
-  std::vector<MeshletTriangle> meshlet_triangle_data;
-  std::vector<MeshletCandidate> meshlet_candidates;
-
-  for (const Model& model : models_) {
-    FATAL_IF(packed_vertices.size() > std::numeric_limits<uint32_t>::max() ||
-                 packed_indices.size() > std::numeric_limits<uint32_t>::max() ||
-                 mesh_gpu_data.size() > std::numeric_limits<uint32_t>::max() ||
-                 material_gpu_data.size() > std::numeric_limits<uint32_t>::max() ||
-                 meshlet_gpu_data.size() > std::numeric_limits<uint32_t>::max() ||
-                 instance_gpu_data.size() > std::numeric_limits<uint32_t>::max(),
-             "GPU scene data exceeds 32-bit shader indexing");
-    const auto vertex_base = static_cast<uint32_t>(packed_vertices.size());
-    const auto index_base = static_cast<uint32_t>(packed_indices.size());
-    const auto mesh_base = static_cast<uint32_t>(mesh_gpu_data.size());
-    const auto material_base = static_cast<uint32_t>(material_gpu_data.size());
-    const auto meshlet_base = static_cast<uint32_t>(meshlet_gpu_data.size());
-    const auto meshlet_vertices_base = static_cast<uint32_t>(meshlet_vertex_data.size());
-    const auto meshlet_triangles_base = static_cast<uint32_t>(meshlet_triangle_data.size());
-
-    packed_vertices.insert(packed_vertices.end(), model.vertices.begin(), model.vertices.end());
-    packed_indices.reserve(packed_indices.size() + model.indices.size());
-    for (const uint32_t index : model.indices) {
-      packed_indices.push_back(vertex_base + index);
-    }
-    for (const Material& material : model.materials) {
-      material_gpu_data.emplace_back(MaterialGPUData{.albedo_idx = material.albedo_idx});
-    }
-    for (const MeshletGPUData& source_meshlet : model.meshlets) {
-      MeshletGPUData meshlet = source_meshlet;
-      meshlet.vertex_offset += meshlet_vertices_base;
-      meshlet.triangle_offset += meshlet_triangles_base;
-      meshlet_gpu_data.emplace_back(meshlet);
-    }
-    for (const uint32_t vertex_idx : model.meshlet_vertices) {
-      meshlet_vertex_data.emplace_back(vertex_base + vertex_idx);
-    }
-    meshlet_triangle_data.insert(meshlet_triangle_data.end(), model.meshlet_triangles.begin(),
-                                 model.meshlet_triangles.end());
-
-    for (const Mesh& mesh : model.meshes) {
-      FATAL_IF(mesh.material_idx >= model.materials.size(), "Mesh has an invalid material index");
-      mesh_gpu_data.emplace_back(MeshGPUData{
-          .material_id = material_base + mesh.material_idx,
-          .meshlet_base = meshlet_base + mesh.meshlet_base,
-          .meshlet_count = mesh.meshlet_count,
-      });
-    }
-
-    for (const ModelDraw& draw : model.draws) {
-      FATAL_IF(draw.mesh_idx >= model.meshes.size(), "Model draw has an invalid mesh index");
-      const Mesh& mesh = model.meshes[draw.mesh_idx];
-      FATAL_IF(instance_gpu_data.size() > std::numeric_limits<uint32_t>::max(),
-               "GPU instance count exceeds 32-bit shader indexing");
-      const auto instance_id = static_cast<uint32_t>(instance_gpu_data.size());
-      instance_gpu_data.emplace_back(InstanceGPUData{
-          .transform = glm::transpose(draw.transform),
-          .mesh_id = mesh_base + draw.mesh_idx,
-      });
-      draw_items_.emplace_back(DrawItem{
-          .instance_data_idx = instance_id,
-          .first_index = index_base + mesh.index_offset_idx,
-          .index_count = mesh.index_count,
-      });
-      for (uint32_t meshlet_idx = 0; meshlet_idx < mesh.meshlet_count; ++meshlet_idx) {
-        FATAL_IF(meshlet_candidates.size() == std::numeric_limits<uint32_t>::max(),
-                 "GPU meshlet candidate count exceeds 32-bit shader indexing");
-        meshlet_candidates.emplace_back(MeshletCandidate{
-            .instance_id = instance_id,
-            .meshlet_id = meshlet_base + mesh.meshlet_base + meshlet_idx,
-        });
-      }
-    }
-  }
-  meshlet_candidate_count_ = static_cast<uint32_t>(meshlet_candidates.size());
-
-  upload_gpu_buffer(*device_, upload_queue_, packed_vertices, vertices_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, packed_indices, indices_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, instance_gpu_data, instance_data_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, mesh_gpu_data, mesh_data_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, material_gpu_data, material_data_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, meshlet_gpu_data, meshlet_data_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, meshlet_vertex_data, meshlet_vertices_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, meshlet_triangle_data, meshlet_triangles_buf_);
-  upload_gpu_buffer(*device_, upload_queue_, meshlet_candidates, meshlet_candidates_buf_);
-
-  for (size_t i = 0; i < k_max_frames_in_flight; i++) {
-    device_->create_buffer({.size = 1024ull * 1024 * 10, .memory_type = MemoryType::CpuVisible},
-                           frame_scratch_buffers_[i]);
-    frame_allocators_[i].emplace(gpu_cpu_range(frame_scratch_buffers_[i]));
-  }
+  use_mesh_ = info.enable_mesh_shaders;
+  create_pipelines();
+  debug_ui_.init(info.window);
+  auto model = load_model(info.scene);
+  gpu::UploadQueue uploads(device_);
+  FATAL_IF(!uploads.valid(), "Cannot create staging queue");
+  sampled_.init(device_, frames_[0].pool, latest_, uploads, imgui_atlas(), model.images);
+  scene_.upload(device_, uploads, model, SampledTextures::first_material);
+  uploads.wait();
+  gpu::wait_timeline(latest_);
+  LINFO("{} | {} | {} | {} draws, {} candidates", gpu::get_device_caps(device_).device_name,
+        info.scene.string(), use_mesh_ ? "task/mesh" : "indexed", scene_.draws.size(),
+        scene_.candidate_count);
 }
 
-void Renderer::render(const CameraInfo& camera) {
-  if (latest_completion_sema_.value > frames_in_flight_) {
-    device_->wait_timeline_semaphore(latest_completion_sema_.sema,
-                                     latest_completion_sema_.value - frames_in_flight_ + 1);
-  }
-
-  auto upload_timeline_pt = upload_queue_.flush();
-
-  int w{}, h{};
-  SDL_GetWindowSize(window_, &w, &h);
-  if (w <= 0 || h <= 0) {
+void Renderer::release_targets() {
+  if (!color_)
     return;
-  }
-
-  {
-    // swapchain resize
-    if (w != swapchain_.desc.width || h != swapchain_.desc.height) {
-      device_->create_swapchain(
-          {
-              .width = static_cast<uint32_t>(w),
-              .height = static_cast<uint32_t>(h),
-          },
-          window_, swapchain_);
-      recreate_textures();
-    }
-  }
-
-  float aspect = static_cast<float>(w) / static_cast<float>(h);
-
-  glm::mat4 projection_matrix = glm::perspective(glm::radians(70.f), aspect, 0.1f, 2000.f);
-  glm::mat4 view_matrix =
-      glm::lookAt(camera.position, camera.position + camera.forward, glm::vec3{0, 1, 0});
-
-  size_t frame_in_flight = frame_num_ % frames_in_flight_;
-  auto& frame_allocator = frame_allocators_[frame_in_flight];
-  frame_allocator->reset();
-
-  device_->reset_cmd_pool(cmd_pools_[frame_in_flight]);
-  auto* enc = device_->begin_cmd_encoder(cmd_pools_[frame_in_flight]);
-
-  {
-    auto depth_att = RenderAttInfo::depth_stencil_att({.tex = &depth_att_tex_}, LoadOp::Clear,
-                                                      {.depth_stencil = {.depth = 1.f}});
-    RenderAttInfo color_atts[] = {
-        RenderAttInfo::color_att({.tex = &color_att_tex_}, LoadOp::DontCare,
-                                 {.color = glm::vec4{0.1, 0.2, 0.2, 1}}),
-    };
-    enc->begin_rendering(w, h, color_atts, &depth_att);
-    enc->set_depth_stencil_state({
-        .depth_test_enabled = true,
-        .depth_write_enabled = true,
-        .depth_compare = CompareOp::Less,
-    });
-    const glm::mat4 view_projection = projection_matrix * view_matrix;
-    if (mesh_shaders_enabled_ && meshlet_candidate_count_ > 0) {
-      enc->bind_pipeline(meshlet_pipeline_);
-      auto root_data = frame_allocator->allocate<MeshletPassRoot>(1);
-      *root_data.cpu = MeshletPassRoot{
-          .view_proj = glm::transpose(view_projection),
-          .frustum_planes = {},
-          .vertices = reinterpret_cast<Vertex*>(vertices_buf_.gpu_ptr),
-          .instances = reinterpret_cast<InstanceGPUData*>(instance_data_buf_.gpu_ptr),
-          .meshes = reinterpret_cast<MeshGPUData*>(mesh_data_buf_.gpu_ptr),
-          .materials = reinterpret_cast<MaterialGPUData*>(material_data_buf_.gpu_ptr),
-          .meshlets = reinterpret_cast<MeshletGPUData*>(meshlet_data_buf_.gpu_ptr),
-          .meshlet_vertices = reinterpret_cast<uint32_t*>(meshlet_vertices_buf_.gpu_ptr),
-          .meshlet_triangles = reinterpret_cast<MeshletTriangle*>(meshlet_triangles_buf_.gpu_ptr),
-          .candidates = reinterpret_cast<MeshletCandidate*>(meshlet_candidates_buf_.gpu_ptr),
-          .candidate_count = meshlet_candidate_count_,
-      };
-      const auto frustum_planes = make_frustum_planes(view_projection);
-      std::ranges::copy(frustum_planes, root_data.cpu->frustum_planes);
-      const uint32_t task_groups =
-          (meshlet_candidate_count_ + MESHLET_TASK_GROUP_SIZE - 1) / MESHLET_TASK_GROUP_SIZE;
-      enc->draw_mesh_threadgroups(root_data.gpu, {task_groups, 1, 1},
-                                  {MESHLET_TASK_GROUP_SIZE, 1, 1}, {MESHLET_TASK_GROUP_SIZE, 1, 1});
-    } else {
-      enc->bind_pipeline(basic_);
-      for (const DrawItem& draw : draw_items_) {
-        auto forward_root_data = frame_allocator->allocate<ForwardRoot>(1);
-        *forward_root_data.cpu = ForwardRoot{
-            .view_proj = glm::transpose(view_projection),
-            .vertices = reinterpret_cast<Vertex*>(vertices_buf_.gpu_ptr),
-            .instance_data = reinterpret_cast<InstanceGPUData*>(instance_data_buf_.gpu_ptr),
-            .mesh_data = reinterpret_cast<MeshGPUData*>(mesh_data_buf_.gpu_ptr),
-            .material_data = reinterpret_cast<MaterialGPUData*>(material_data_buf_.gpu_ptr),
-            .instance_id = draw.instance_data_idx,
-        };
-        enc->draw_indexed(forward_root_data.gpu, draw.index_count, draw.first_index, indices_buf_);
-      }
-    }
-    enc->end_rendering();
-    enc->barrier(rhi::Stage::ColorOutput | rhi::Stage::DepthStencilTests,
-                 rhi::Access::ColorWrite | rhi::Access::DepthStencilWrite, rhi::Stage::Fragment,
-                 rhi::Access::ShaderRead);
-  }
-
-  {
-    enc->begin_rendering(swapchain_);
-    enc->bind_pipeline(post_process_);
-
-    auto post_process_root = frame_allocator->allocate<PostProcessRoot>(1);
-    *post_process_root.cpu = PostProcessRoot{
-        .mult = 1,
-        .tex = color_att_tex_.index,
-    };
-    enc->draw(post_process_root.gpu, 3, 1, 0, 0);
-    enc->end_rendering();
-  }
-
-  device_->end_cmd_encoder(enc);
-
-  rhi::CmdEncoder* cmds[] = {enc};
-
-  frame_num_++;
-  latest_completion_sema_.value++;
-
-  const rhi::TimelinePoint waits[] = {upload_timeline_pt};
-  device_->submit(cmd_pools_[frame_in_flight], cmds, waits, latest_completion_sema_);
+  gpu::destroy_render_view(color_);
+  gpu::destroy_render_view(depth_);
+  targets_.destroy();
+  color_ = depth_ = nullptr;
+  extent_ = {};
 }
 
-void Renderer::reload_shaders() {
-  const auto stats = shader_cache_->ensure_all();
-  LINFO("shader cache: {} compiled, {} up to date, {} failed", stats.compiled, stats.up_to_date,
-        stats.failed);
-  if (stats.failed > 0) {
-    LERROR("shader ensure_all failed: {}", stats.first_error);
-    return;
+void Renderer::resize(gpu::CommandBuffer* commands, gpu::uint32x2 extent) {
+  if (color_) {
+    gpu::wait_timeline(latest_);
+    release_targets();
   }
-
-  if (!load_shader(basic_vs_, "basic_tri", ShaderType::Vertex) ||
-      !load_shader(basic_fs_, "basic_tri", ShaderType::Fragment) ||
-      !load_shader(post_process_vs_, "post_process", ShaderType::Vertex) ||
-      !load_shader(post_process_fs_, "post_process", ShaderType::Fragment)) {
-    return;
-  }
-
-  device_->create_pipeline({.vertex_shader = &basic_vs_, .fragment_shader = &basic_fs_}, basic_);
-  if (mesh_shaders_enabled_) {
-    if (!load_shader(meshlet_task_shader_, "meshlet", ShaderType::Task) ||
-        !load_shader(meshlet_shader_, "meshlet", ShaderType::Mesh) ||
-        !load_shader(meshlet_fragment_shader_, "meshlet", ShaderType::Fragment)) {
-      mesh_shaders_enabled_ = false;
-      LERROR("mesh shader pipeline unavailable; using indexed draws");
-    } else {
-      device_->create_pipeline(
-          {
-              .mesh_shader = &meshlet_shader_,
-              .task_shader = &meshlet_task_shader_,
-              .fragment_shader = &meshlet_fragment_shader_,
-          },
-          meshlet_pipeline_);
-    }
-  }
-  device_->create_pipeline(
-      {.vertex_shader = &post_process_vs_, .fragment_shader = &post_process_fs_}, post_process_);
+  const gpu::uint32x3 size{extent.x, extent.y, 1};
+  const gpu::TextureDesc descriptions[] = {
+      {.extent = size,
+       .format = scene_format,
+       .usage = gpu::TextureUsage::color_attachment | gpu::TextureUsage::sampled},
+      {.extent = size,
+       .format = depth_format,
+       .usage = gpu::TextureUsage::depth_stencil_attachment}};
+  targets_.init(device_, commands, descriptions);
+  color_ = gpu::create_render_view(targets_[0]);
+  depth_ = gpu::create_render_view(targets_[1]);
+  FATAL_IF(!color_ || !depth_, "Cannot create render views");
+  gpu::write_texture_descriptor(sampled_.descriptors, SampledTextures::scene_color, targets_[0],
+                                gpu::TextureDescriptorType::sampled);
+  extent_ = extent;
 }
 
-void Renderer::recreate_textures() {
-  int w{}, h{};
-  SDL_GetWindowSize(window_, &w, &h);
-
-  auto create_texture = [this](BindlessTexture& texture, const rhi::TextureDesc& desc) {
-    device_->create_texture(texture, desc);
-    texture.index = texture_descriptor_index_allocator_.alloc();
-    device_->write_texture_desc({.texture_type = texture.desc.type}, color_att_tex_, texture.index);
-  };
-
-  create_texture(color_att_tex_, {
-                                     .width = static_cast<uint32_t>(w),
-                                     .height = static_cast<uint32_t>(h),
-                                     .depth = 1,
-                                     .format = rhi::Format::Rgba32Float,
-                                     .usage = TextureUsage::RenderTarget,
-                                 });
-  create_texture(depth_att_tex_, {
-                                     .width = static_cast<uint32_t>(w),
-                                     .height = static_cast<uint32_t>(h),
-                                     .depth = 1,
-                                     .format = rhi::Format::D32Float,
-                                     .usage = TextureUsage::RenderTarget,
-                                 });
-}
-
-bool Renderer::load_shader(Shader& shader, std::string_view technique, ShaderType stage) {
-  const ShaderTechniqueDesc* tech = ShaderTechniqueRegistry::find(technique);
-  FATAL_IF(!tech, "unknown technique '{}'", technique);
-
-  const ShaderTechniqueDesc::StageDesc* stage_desc = find_stage(*tech, stage);
-  if (!stage_desc) {
-    LERROR("technique '{}' has no requested stage", technique);
+bool Renderer::render(const CameraInfo& camera) {
+  auto& frame = frames_[frame_index_];
+  if (frame.completion.value)
+    gpu::wait_timeline(frame.completion);
+  gpu::reset_command_pool(frame.pool);
+  gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
+  auto* commands = gpu::begin_commands(frame.pool);
+  auto drawable = gpu::acquire(commands);
+  if (!drawable.render_view)
     return false;
-  }
+  if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y)
+    resize(commands, drawable.extent);
 
-  const auto bytes = shader_cache_->load_shader(technique, stage);
-  if (!bytes) {
-    LERROR("failed to load metallib for {} / {}: {}", technique, stage_desc->entry, bytes.error());
-    return false;
+  debug_ui_.begin_frame();
+  ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::Text("%s  %u x %u", use_mesh_ ? "Task / mesh" : "Indexed", extent_.x, extent_.y);
+    ImGui::Text("%zu instances, %u meshlet candidates", scene_.draws.size(),
+                scene_.candidate_count);
+    ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
   }
+  ImGui::End();
+  debug_ui_.end_frame();
 
-  if (!device_->create_shader(stage, bytes->data(), bytes->size(), shader, stage_desc->entry)) {
-    LERROR("create_shader failed for {} / {}", technique, stage_desc->entry);
-    return false;
-  }
+  auto projection =
+      glm::perspectiveRH_ZO(glm::radians(70.f), float(extent_.x) / float(extent_.y), 0.1f, 2000.f);
+  projection[1][1] *= -1.f;
+  auto view = glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
+
+  gpu::set_texture_descriptor_heap(commands, sampled_.descriptors);
+  gpu::set_sampler_descriptor_heap(commands, sampled_.samplers);
+  using gpu::Access;
+  using gpu::Stage;
+  gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests,
+               Access::shader_read | Access::depth_stencil_write,
+               Stage::color_output | Stage::depth_stencil_tests,
+               Access::color_write | Access::depth_stencil_write);
+  gpu::begin_render_pass(commands, {.colors = {{.render_view = color_,
+                                                .load = gpu::LoadOp::clear,
+                                                .clear = {0.1f, 0.2f, 0.2f, 1.f}}},
+                                    .depth = {.render_view = depth_,
+                                              .load = gpu::LoadOp::clear,
+                                              .store = gpu::StoreOp::discard}});
+  gpu::set_depth_stencil(
+      commands, {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
+  gpu::bind_pso(commands, forward_);
+  scene_.draw(commands, scratch, projection * view, use_mesh_);
+  gpu::end_render_pass(commands);
+
+  gpu::barrier(commands, Stage::color_output, Access::color_write, Stage::fragment,
+               Access::shader_read);
+  gpu::begin_render_pass(
+      commands, {.colors = {{.render_view = drawable.render_view, .load = gpu::LoadOp::discard}}});
+  gpu::bind_pso(commands, post_);
+  auto root = scratch.allocate_root<PostProcessRoot>();
+  FATAL_IF(!root.cpu, "No room for post process root");
+  *root.cpu = {.mult = 1.f, .tex = SampledTextures::scene_color};
+  gpu::draw(commands, root.gpu, 3);
+  render_imgui(commands, ui_, scratch, extent_);
+  gpu::end_render_pass(commands);
+  gpu::end_commands(commands);
+  ++latest_.value;
+  gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_});
+  frame.completion = latest_;
+  frame_index_ = (frame_index_ + 1) % frames_.size();
   return true;
 }
 
+Renderer::~Renderer() {
+  shutdown();
+}
+void Renderer::shutdown() {
+  if (!device_)
+    return;
+  gpu::wait_idle(device_);
+  debug_ui_.shutdown();
+  for (auto& frame : frames_) {
+    gpu::destroy_command_pool(frame.pool);
+    gpu::destroy_gpu_heap(frame.scratch);
+  }
+  gpu::destroy_pso(ui_);
+  gpu::destroy_pso(post_);
+  gpu::destroy_pso(forward_);
+  sampled_.destroy();
+  release_targets();
+  gpu::destroy_gpu_heap(scene_.geometry);
+  gpu::destroy_timeline_semaphore(latest_.semaphore);
+  gpu::destroy_device(device_);
+  device_ = nullptr;
+  SDL_Metal_DestroyView(view_);
+}
 } // namespace gfx
