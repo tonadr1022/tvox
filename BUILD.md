@@ -10,7 +10,7 @@ cmake --preset Release
 ./build_run.sh --frames 200 --mesh-shaders=off
 ```
 
-If PATH finds an older Slang, configure with `cmake --preset Release -DNOGRAPHICSAPI_SLANGC=/absolute/path/to/slangc`. CMake caches this choice per build directory. The first configure downloads the pinned [petafab source](https://github.com/sebbbi/NoGraphicsAPI/tree/ee7545df613e9337c67088e2d2c7f3dd6c4f198e) and applies the Metal shader change from [PR 23](https://github.com/sebbbi/NoGraphicsAPI/pull/23). When updating [the dependency](third_party/CMakeLists.txt), check whether upstream has merged the fix and update the archive and shader hashes.
+If PATH finds an older Slang, configure with `cmake --preset Release -DNOGRAPHICSAPI_SLANGC=/absolute/path/to/slangc`. CMake caches this choice per build directory. The NoGraphicsAPI submodule pins the [petafab source](https://github.com/sebbbi/NoGraphicsAPI/tree/ee7545df613e9337c67088e2d2c7f3dd6c4f198e). CMake applies the Metal shader change from [PR 23](https://github.com/sebbbi/NoGraphicsAPI/pull/23) to a build-tree copy, leaving the submodule clean. When updating [the dependency](third_party/CMakeLists.txt), check whether upstream has merged the fix and remove the patch once it lands.
 
 The runner enables Metal validation and the HUD. Set `MTL_HUD_ENABLED=0` to hide the HUD. Cube and task/mesh are the defaults. The startup log reports the selected pipeline. Use right mouse and WASD to navigate. For [Sponza](resources/models/README.md), run the following from the repo root after downloading the asset.
 

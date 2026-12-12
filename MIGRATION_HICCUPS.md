@@ -15,3 +15,6 @@
 13. The original patch included a whitespace-only context line flagged by git diff --check. Regenerate with one context line and verify the same patched hash.
 14. The old glTF importer unpacked indices inside an assertion and narrowed offsets before validation. Unpack unconditionally and check 32-bit ranges.
 15. Old roadmap links pointed into deleted renderer and shader directories. Refresh them alongside the migration.
+16. FetchContent made patching convenient but bypassed the repo’s submodule workflow. Pin petafab as a gitlink and patch a build-tree shader copy.
+17. The GitHub CLI is missing and Git has SSH push access but no HTTPS credentials. Use GitHub’s browser UI for the draft PR.
+18. Both .clang-tidy and scripts/tidy.sh excluded the braces check. Enabling it directly reproduced the mesh loop diagnostic.
