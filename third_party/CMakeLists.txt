@@ -1,7 +1,5 @@
 add_subdirectory(SDL)
-add_subdirectory(metal-cpp)
 add_subdirectory(glm)
-add_subdirectory(OffsetAllocator)
 add_subdirectory(meshoptimizer EXCLUDE_FROM_ALL)
 
 add_library(imgui STATIC
@@ -17,24 +15,22 @@ target_link_libraries(imgui PUBLIC SDL3::SDL3)
 add_library(cgltf INTERFACE)
 target_include_directories(cgltf INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cgltf)
 
-set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-set(JSON_Install OFF CACHE BOOL "" FORCE)
-add_subdirectory(json)
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/NoGraphicsAPI/CMakeLists.txt")
+  message(FATAL_ERROR "Initialize NoGraphicsAPI with git submodule update --init third_party/NoGraphicsAPI")
+endif()
+add_subdirectory(NoGraphicsAPI EXCLUDE_FROM_ALL)
 
-# Slang: slim Metal cook path. Nested externals are initialized selectively —
-# see third_party/init_slang_externals.sh (do not `git submodule update --recursive`).
-set(SLANG_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_GFX OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGD OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGC OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGI OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANGRT OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_REPLAYER OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_RECORD_REPLAY OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANG_RHI OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_DXIL OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANG_GLSLANG OFF CACHE BOOL "" FORCE)
-set(SLANG_ENABLE_SLANG_PROXY OFF CACHE BOOL "" FORCE)
-set(SLANG_LIB_TYPE SHARED CACHE STRING "" FORCE)
-add_subdirectory(slang)
+# Apply sebbbi/NoGraphicsAPI#23 only to the build-tree shader include.
+find_program(PATCH_EXECUTABLE patch REQUIRED)
+set(shader_source "${CMAKE_CURRENT_SOURCE_DIR}/NoGraphicsAPI/include/NoGraphicsAPI/shader.slang")
+set(shader_patch "${PROJECT_SOURCE_DIR}/cmake/nographicsapi-pr23.patch")
+set(overlay "${CMAKE_CURRENT_BINARY_DIR}/shader_include")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader_source}" "${shader_patch}")
+file(MAKE_DIRECTORY "${overlay}/NoGraphicsAPI")
+execute_process(
+  COMMAND "${PATCH_EXECUTABLE}" -f -o "${overlay}/patched.slang" "${shader_source}" -i "${shader_patch}"
+  WORKING_DIRECTORY "${overlay}"
+  COMMAND_ERROR_IS_FATAL ANY
+)
+file(COPY_FILE "${overlay}/patched.slang" "${overlay}/NoGraphicsAPI/shader.slang" ONLY_IF_DIFFERENT)
+target_include_directories(NoGraphicsAPI BEFORE INTERFACE "$<BUILD_INTERFACE:${overlay}>")

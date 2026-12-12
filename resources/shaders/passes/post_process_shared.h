@@ -1,10 +1,10 @@
 #pragma once
 
-#include "shader_defines.h" // IWYU pragma: keep
+#include <NoGraphicsAPIUtility/shader_types.h> // IWYU pragma: keep
 
 struct PostProcessRoot {
   float mult;
-  uint32_t tex;
+  uint32 tex;
   float padding1;
   float padding2;
 };

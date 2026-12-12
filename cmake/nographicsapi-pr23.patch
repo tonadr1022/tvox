@@ -1,0 +1,11 @@
+diff --git a/include/NoGraphicsAPI/shader.slang b/include/NoGraphicsAPI/shader.slang
+index 1606812..6d2de78 100644
+--- a/include/NoGraphicsAPI/shader.slang
++++ b/include/NoGraphicsAPI/shader.slang
+@@ -17,3 +17,5 @@ ConstantBuffer<T> gpu_root_aligned_storage<T>(ConstantBuffer<T> storage, constex
+     static_assert(sizeof(T) % 16 == 0, "Root structs require a 16-byte stride and native vector alignment; pointed-to data uses C layout");
+-    __intrinsic_asm "(__builtin_assume((reinterpret_cast<ulong>($0) & ($1 - 1)) == 0), $0)";
++    // No alignment hint: a __builtin_assume on the root pointer makes Apple's compiler shade every sample
++    // of a multisampled pipeline (4x the fragment work at 4x MSAA), and a constant pointer gains nothing from it.
++    __intrinsic_asm "$0";
+ }

@@ -1,24 +1,24 @@
 #pragma once
 
-#include "shader_defines.h"
+#include <NoGraphicsAPIUtility/shader_types.h>
 
 struct MeshletGPUData {
-  uint32_t vertex_offset;
-  uint32_t triangle_offset;
-  uint32_t vertex_count;
-  uint32_t triangle_count;
+  uint32 vertex_offset;
+  uint32 triangle_offset;
+  uint32 vertex_count;
+  uint32 triangle_count;
   float4 center_radius;
 };
 
 struct MeshletTriangle {
-  uint32_t x;
-  uint32_t y;
-  uint32_t z;
+  uint32 x;
+  uint32 y;
+  uint32 z;
 };
 
 struct MeshletCandidate {
-  uint32_t instance_id;
-  uint32_t meshlet_id;
+  uint32 instance_id;
+  uint32 meshlet_id;
 };
 
 #ifndef __SLANG__

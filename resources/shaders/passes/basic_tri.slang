@@ -1,5 +1,5 @@
 #include "forward_pass_shared.h"
-#include "shader.slang"
+#include "material.slang"
 
 GPU_ROOT(ForwardRoot, g_root)
 
@@ -26,8 +26,5 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
 
 [shader("fragment")]
 float4 fs_main(VOut input) : SV_Target0 {
-  Texture2D<float3> tex = gpu_texture<Texture2D<float3>>(input.albedo_idx);
-  SamplerState sampler = gpu_sampler(0);
-  float3 albedo = tex.Sample(sampler, input.uv);
-  return float4(albedo, 1);
+  return sample_base_color(input.albedo_idx, input.uv);
 }

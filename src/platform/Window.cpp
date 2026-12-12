@@ -1,6 +1,5 @@
 #include "Window.hpp"
 
-#include "apple/AppleWindow.hpp"
 #include "core/Logger.hpp"
 
 #include <SDL3/SDL.h>
@@ -13,13 +12,9 @@ void Window::init() {
 #endif
 
   window_ = SDL_CreateWindow("TVOX", 800, 800, window_flags);
+  FATAL_IF(!window_, "SDL_CreateWindow failed: {}", SDL_GetError());
 }
 
-void Window::shutdown() { SDL_DestroyWindow(window_); }
-
-Window create_window() {
-#ifdef __APPLE__
-  return AppleWindow{};
-#endif
-  LCRITICAL("Unsupported OS");
+void Window::shutdown() {
+  SDL_DestroyWindow(window_);
 }

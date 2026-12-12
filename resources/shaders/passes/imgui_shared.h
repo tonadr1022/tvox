@@ -1,11 +1,11 @@
 #pragma once
 
-#include "shader_defines.h"
+#include <NoGraphicsAPIUtility/shader_types.h>
 
 struct ImGuiGPUVertex {
   float2 position;
   float2 uv;
-  uint32_t color;
+  uint32 color;
 };
 
 struct ImGuiRoot {
@@ -13,8 +13,8 @@ struct ImGuiRoot {
   float2 display_pos;
   float2 framebuffer_scale;
   float2 framebuffer_size;
-  uint32_t texture_idx;
-  uint32_t padding[3];
+  uint32 texture_idx;
+  uint32 padding[3];
 };
 
 #ifndef __SLANG__

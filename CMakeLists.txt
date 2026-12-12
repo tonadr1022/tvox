@@ -13,3 +13,9 @@ add_project_warnings(project_warnings)
 
 add_subdirectory(third_party)
 add_subdirectory(src)
+
+# clangd and the command-line tools share the last configured compilation database.
+if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles" AND CMAKE_EXPORT_COMPILE_COMMANDS)
+  file(MAKE_DIRECTORY "${PROJECT_SOURCE_DIR}/build")
+  file(CREATE_LINK "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/build/active" SYMBOLIC)
+endif()

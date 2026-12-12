@@ -1,7 +1,7 @@
 #include "App.hpp"
 
 #include "core/Logger.hpp"
-#include "core/Paths.hpp"
+
 #include "graphics/Renderer.hpp"
 #include "platform/Window.hpp"
 
@@ -12,35 +12,26 @@
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 
-App::App(bool mesh_shaders_enabled)
-    : window_(create_window()), mesh_shaders_enabled_(mesh_shaders_enabled) {
+std::expected<void, std::string> App::init(bool mesh_shaders_enabled,
+                                           const std::filesystem::path& model_path) {
+  use_default_cube_ = model_path.empty();
   if (!SDL_Init(SDL_INIT_VIDEO)) {
-    LINFO("failed to initialize SDL: {}", SDL_GetError());
-    std::exit(1);
+    return std::unexpected(SDL_GetError());
   }
 
   window_.init();
 
-  const std::filesystem::path project_root = core::resolve_project_root();
-  FATAL_IF(project_root.empty(),
-           "could not locate project root (resources/shaders); shaders will not cook");
-  LINFO("project root: {}", project_root.string());
-
-  auto resources_root = project_root / "resources";
-
-  renderer_.init(gfx::Renderer::InitInfo{
-      .window = window_.get_window(),
-      .shader_root = resources_root / "shaders",
-      .cache_root = resources_root / "shader_cache",
-      .enable_mesh_shaders = mesh_shaders_enabled_,
-  });
+  return renderer_.init(
+      {.window = window_.get_window(),
+       .model_path = use_default_cube_ ? std::filesystem::path(TVOX_CUBE_PATH) : model_path,
+       .enable_mesh_shaders = mesh_shaders_enabled});
 }
 
 void App::run(std::optional<uint64_t> max_frames) {
   bool shutdown_requested{};
   uint64_t rendered_frames{};
 
-  glm::vec3 position{0, 2, 0};
+  glm::vec3 position = use_default_cube_ ? glm::vec3{0, 0.6f, 4} : glm::vec3{0, 2, 0};
   float yaw = -90.f;
   float pitch = -8.f;
   bool mouse_look{};
@@ -49,7 +40,7 @@ void App::run(std::optional<uint64_t> max_frames) {
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
-      renderer_.process_debug_ui_event(event);
+      renderer_.process_imgui_event(event);
       switch (event.type) {
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
       case SDL_EVENT_QUIT: {
@@ -57,7 +48,7 @@ void App::run(std::optional<uint64_t> max_frames) {
         continue;
       }
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (event.button.button == SDL_BUTTON_RIGHT && !renderer_.debug_ui_wants_mouse()) {
+        if (event.button.button == SDL_BUTTON_RIGHT && !renderer_.imgui_wants_mouse()) {
           mouse_look = true;
           SDL_SetWindowRelativeMouseMode(window_.get_window(), true);
         }
@@ -90,16 +81,16 @@ void App::run(std::optional<uint64_t> max_frames) {
                             std::sin(yaw_radians) * std::cos(pitch_radians)};
     const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3{0, 1, 0}));
     glm::vec3 offset{};
-    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_W]) {
+    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_W]) {
       offset += forward;
     }
-    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_S]) {
+    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_S]) {
       offset -= forward;
     }
-    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_A]) {
+    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_A]) {
       offset -= right;
     }
-    if (!renderer_.debug_ui_wants_keyboard() && keys[SDL_SCANCODE_D]) {
+    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_D]) {
       offset += right;
     }
 
@@ -107,15 +98,18 @@ void App::run(std::optional<uint64_t> max_frames) {
       position += glm::normalize(offset) * (5.f * delta_time);
     }
 
-    renderer_.render({.position = position, .forward = forward});
-    ++rendered_frames;
+    if (renderer_.render_frame({.position = position, .forward = forward})) {
+      ++rendered_frames;
+    } else {
+      SDL_Delay(10);
+    }
   }
 
-  shutdown();
+  LINFO("Presented {} frames", rendered_frames);
 }
 
-void App::shutdown() {
-  renderer_.shutdown_debug_ui();
+App::~App() {
+  renderer_.shutdown();
   window_.shutdown();
   SDL_Quit();
 }
