@@ -1,13 +1,11 @@
 #include "ModelLoad.hpp"
 #include "core/Logger.hpp"
-#include "graphics/util/UploadQueue.hpp"
+#include "meshlet_pass_shared.h"
+#include <memory>
 
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 #include <glm/gtc/type_ptr.hpp>
-
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image/stb_image.h"
 
 #include <algorithm>
 #include <functional>
@@ -42,50 +40,25 @@ const char* cgltf_result_to_string(cgltf_result result) {
     return "cgltf_result_max_enum";
     break;
   }
-  FATAL_IF(0);
+  return "unknown cgltf result";
 }
-
-struct ImageLoad {
-  uint32_t x{}, y{}, z{};
-  void* data;
-};
-
-std::optional<ImageLoad> load_image(const std::filesystem::path& path) {
-  std::optional<ImageLoad> result{};
-  int x{}, y{}, channels{};
-  void* data = stbi_load(path.c_str(), &x, &y, &channels, 4);
-  if (!data) {
-    return result;
-  }
-  return result;
-}
-
 } // namespace
 
-Model load_model(rhi::Device& device, UploadQueue& upload_queue,
-                 IndexAllocator& texture_descriptor_index_allocator,
-                 const std::filesystem::path& path) {
+Model load_model(const std::filesystem::path& path) {
   Model model;
   auto parent_dir = path.parent_path();
 
   cgltf_options options{};
   cgltf_data* data{};
   cgltf_result result = cgltf_parse_file(&options, path.string().c_str(), &data);
-  if (result != cgltf_result_success) {
-    LERROR("Failed to load gltf model: {}", cgltf_result_to_string(result));
-    return model;
-  }
-
-  result = cgltf_load_buffers(&options, data, path.string().c_str());
-  if (result != cgltf_result_success) {
-    LERROR("Failed to load gltf buffers: {}", cgltf_result_to_string(result));
-    return model;
-  }
-
-  if (data->scenes_count == 0) {
-    LERROR("no scenes in model");
-    return model;
-  }
+  FATAL_IF(result != cgltf_result_success, "Cannot parse {}: {}", path.string(),
+           cgltf_result_to_string(result));
+  std::unique_ptr<cgltf_data, decltype(&cgltf_free)> owner(data, cgltf_free);
+  result = cgltf_load_buffers(&options, data, path.c_str());
+  FATAL_IF(result != cgltf_result_success, "Cannot load buffers for {}: {}", path.string(),
+           cgltf_result_to_string(result));
+  FATAL_IF(!data->scenes_count || cgltf_validate(data) != cgltf_result_success,
+           "Invalid glTF scene: {}", path.string());
 
   std::vector<float> scratch;
   auto& vertices = model.vertices;
@@ -147,8 +120,7 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
         }
       }
 
-      // TODO: default material
-      ASSERT(primitive.material);
+      FATAL_IF(!primitive.material, "Expected a textured glTF material");
       model.meshes.emplace_back(Mesh{
           .vertex_offset_idx = vertex_offset_idx,
           .vertex_count = vertex_count,
@@ -160,8 +132,8 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     }
   }
 
-  constexpr size_t k_max_meshlet_vertices = 64;
-  constexpr size_t k_max_meshlet_triangles = 126;
+  constexpr size_t k_max_meshlet_vertices = MESHLET_MAX_VERTICES;
+  constexpr size_t k_max_meshlet_triangles = MESHLET_MAX_TRIANGLES;
   for (Mesh& mesh : model.meshes) {
     FATAL_IF(mesh.index_count % 3 != 0, "Mesh index count is not a triangle list");
     mesh.meshlet_base = static_cast<uint32_t>(model.meshlets.size());
@@ -218,7 +190,7 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     }
   }
 
-  const cgltf_scene& scene = data->scenes[0];
+  const cgltf_scene& scene = data->scene ? *data->scene : data->scenes[0];
   std::function<void(const cgltf_node&, const glm::mat4&)> process_node =
       [&](const cgltf_node& node, const glm::mat4& parent_transform) {
         float local_transform_values[16];
@@ -245,60 +217,21 @@ Model load_model(rhi::Device& device, UploadQueue& upload_queue,
     process_node(*scene.nodes[node_idx], glm::mat4{1.0f});
   }
 
-  for (size_t image_i = 0; image_i < data->images_count; image_i++) {
-    const auto& image = data->images[image_i];
-    auto& texture = model.textures.emplace_back();
-    int x{}, y{}, channels{};
-    auto dir = parent_dir / image.uri;
-    int desired_channels = 4;
-    void* data = stbi_load(dir.string().c_str(), &x, &y, &channels, desired_channels);
-    ASSERT(data);
-    uint32_t mip_count = 1;
-    for (auto mip_width = static_cast<uint32_t>(x), mip_height = static_cast<uint32_t>(y);
-         mip_width > 1 || mip_height > 1; mip_count++) {
-      mip_width = std::max(1u, mip_width / 2);
-      mip_height = std::max(1u, mip_height / 2);
+  // Only upload base color images referenced by the forward path.
+  std::vector<uint32_t> image_indices(data->images_count, UINT32_MAX);
+  for (size_t i = 0; i < data->materials_count; ++i) {
+    const auto* texture = data->materials[i].pbr_metallic_roughness.base_color_texture.texture;
+    FATAL_IF(!texture || !texture->image || !texture->image->uri,
+             "Material {} needs an external base color image", i);
+    auto& index = image_indices[texture->image - data->images];
+    if (index == UINT32_MAX) {
+      index = static_cast<uint32_t>(model.images.size());
+      model.images.push_back(parent_dir / texture->image->uri);
     }
-    TextureUploadDesc upload_desc{
-        .src_size = {x, y, 1},
-        .data = data,
-        .array_layers = 1,
-        .mip_count = mip_count,
-        .bytes_per_row = static_cast<uint32_t>(x * desired_channels),
-        .generate_mipmaps = true,
-    };
-    device.create_texture(texture, rhi::TextureDesc{
-                                       .width = static_cast<uint32_t>(x),
-                                       .height = static_cast<uint32_t>(y),
-                                       .depth = 1,
-                                       .array_length = 1,
-                                       .mip_count = mip_count,
-                                       .format = rhi::Format::Rgba8Unorm,
-                                       .usage = rhi::TextureUsage::ShaderRead,
-                                   });
-    upload_queue.upload_to_texture(texture, upload_desc);
-    texture.index = texture_descriptor_index_allocator.alloc();
-    device.write_texture_desc({.texture_type = texture.desc.type}, texture, texture.index);
-    stbi_image_free(data);
+    model.materials.push_back({.albedo_idx = index});
   }
-
-  for (size_t material_i = 0; material_i < data->materials_count; material_i++) {
-    const cgltf_material& material = data->materials[material_i];
-    FATAL_IF(!material.has_pbr_metallic_roughness);
-    const cgltf_texture* base_color_tex =
-        material.pbr_metallic_roughness.base_color_texture.texture;
-    FATAL_IF(!base_color_tex);
-    const cgltf_image* image = base_color_tex->image;
-    FATAL_IF(!image);
-    FATAL_IF(image < data->images);
-    auto& loaded_texture = model.textures[image - data->images];
-
-    model.materials.emplace_back(Material{.albedo_idx = loaded_texture.index});
-  }
-
-  cgltf_free(data);
-
+  FATAL_IF(model.draws.empty() || model.meshlets.empty(), "No indexed triangles in {}",
+           path.string());
   return model;
 }
-
 } // namespace gfx

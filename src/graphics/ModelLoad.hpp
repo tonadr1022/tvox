@@ -1,7 +1,5 @@
 #pragma once
 
-#include "graphics/BindlessTexture.hpp"
-#include "graphics/util/IndexAllocator.hpp"
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
 #include <filesystem>
@@ -9,10 +7,6 @@
 #include <vector>
 
 namespace gfx {
-
-namespace rhi {
-class Device;
-}
 
 struct Mesh {
   uint32_t vertex_offset_idx;
@@ -42,13 +36,9 @@ struct Model {
   std::vector<uint32_t> meshlet_vertices;
   std::vector<MeshletTriangle> meshlet_triangles;
   std::vector<Material> materials;
-  std::vector<BindlessTexture> textures;
+  std::vector<std::filesystem::path> images;
 };
 
-class UploadQueue;
-
-Model load_model(rhi::Device& device, UploadQueue& upload_queue,
-                 IndexAllocator& texture_descriptor_index_allocator,
-                 const std::filesystem::path& path);
+Model load_model(const std::filesystem::path& path);
 
 } // namespace gfx
