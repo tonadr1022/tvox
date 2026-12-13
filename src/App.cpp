@@ -17,13 +17,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <filesystem>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <optional>
 
-App::App(const std::filesystem::path& model_path) {
-  use_default_cube_ = model_path.empty();
+App::App() {
   FATAL_IF(!SDL_Init(SDL_INIT_VIDEO), "SDL_Init failed: {}", SDL_GetError());
 
   window_.init();
@@ -39,15 +37,16 @@ App::App(const std::filesystem::path& model_path) {
 
   renderer_ = make_scoped<gfx::Renderer>(
       gfx::Renderer::InitInfo{.window = window_.get_window(), .device = device_});
-
-  renderer_->load_model(model_path);
 }
 
-void App::run(std::optional<uint64_t> max_frames) {
+std::expected<void, std::string> App::load_scene(std::span<const scene::Instance> instances) {
+  return renderer_->load_scene(instances);
+}
+
+void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
   bool shutdown_requested{};
   uint64_t rendered_frames{};
 
-  glm::vec3 position = use_default_cube_ ? glm::vec3{0, 0.6f, 4} : glm::vec3{0, 2, 0};
   float yaw = -90.f;
   float pitch = -8.f;
   bool mouse_look{};

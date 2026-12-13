@@ -1,6 +1,10 @@
 add_subdirectory(SDL)
 add_subdirectory(glm)
 add_subdirectory(meshoptimizer EXCLUDE_FROM_ALL)
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tomlplusplus/CMakeLists.txt")
+  message(FATAL_ERROR "Initialize toml++ with git submodule update --init third_party/tomlplusplus")
+endif()
+add_subdirectory(tomlplusplus EXCLUDE_FROM_ALL)
 
 add_library(imgui STATIC
   imgui/imgui.cpp

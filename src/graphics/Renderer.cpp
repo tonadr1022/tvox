@@ -4,6 +4,7 @@
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "NoGraphicsAPI/types.h"
 #include "NoGraphicsAPIUtility/bump_allocator.hpp"
+#include "NoGraphicsAPIUtility/delete_queue.hpp"
 #include "NoGraphicsAPIUtility/upload_queue.hpp"
 #include "core/Assert.hpp"
 #include "core/FileIo.hpp"
@@ -14,9 +15,11 @@
 #include "post_process_shared.h"
 #include <cstddef>
 #include <expected>
+#include <format>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <imgui.h>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,7 +34,7 @@ struct StageCode {
   std::vector<std::byte> bytes;
   gpu::ShaderStage stage;
   explicit StageCode(shaders::Artifact artifact, uint32 threads = 1) {
-    auto code = core::read_binary_file(artifact.path);
+    auto code = core::read_binary_file(core::resource_path(artifact.path));
     FATAL_IF(!code, "{}", code.error());
     bytes = std::move(*code);
     stage = {.code = {bytes.data(), bytes.size()},
@@ -42,41 +45,58 @@ struct StageCode {
 } // namespace
 
 void Renderer::create_graphics_pipelines() {
-  auto& forward = pipelines_[static_cast<size_t>(Pipeline::Forward)];
-  auto& post_process = pipelines_[static_cast<size_t>(Pipeline::PostProcess)];
-  auto& imgui = pipelines_[static_cast<size_t>(Pipeline::ImGui)];
-  forward = gpu::create_mesh_pso(
-      device_, {.task = StageCode(shaders::meshlet_amplification, MESHLET_TASK_GROUP_SIZE).stage,
-                .mesh = StageCode(shaders::meshlet_mesh, MESHLET_TASK_GROUP_SIZE).stage,
-                .fragment = StageCode(shaders::meshlet_fragment).stage,
-                .color_targets = {{.format = scene_format}},
-                .depth_format = depth_format});
-  FATAL_IF(!forward, "Cannot create forward pipeline");
-  post_process = gpu::create_graphics_pso(
-      device_, {.vertex = StageCode(shaders::post_process_vertex).stage,
-                .fragment = StageCode(shaders::post_process_fragment).stage,
-                .color_targets = {{.format = display_format}}});
-  FATAL_IF(!post_process, "Cannot create post process pipeline");
   using enum gpu::BlendFactor;
-  imgui = gpu::create_graphics_pso(
-      device_, {.vertex = StageCode(shaders::imgui_vertex).stage,
-                .fragment = StageCode(shaders::imgui_fragment).stage,
-                .color_targets = {{.format = display_format,
-                                   .blend = {.enabled = true,
-                                             .color = {source_alpha, one_minus_source_alpha},
-                                             .alpha = {one, one_minus_source_alpha}}}}});
-  FATAL_IF(!imgui, "Cannot create ImGui pipeline");
+
+#define CREATE_MESH_PIPELINE(name, ...)                                                            \
+  do {                                                                                             \
+    auto& pipe = pipelines_[static_cast<uint32>(Pipeline::name)];                                  \
+    pipe = gpu::create_mesh_pso(device_, __VA_ARGS__);                                             \
+    FATAL_IF(!pipe, "Failed to create mesh pipeline {}", #name);                                   \
+    LINFO("Created mesh pipeline {}", #name);                                                      \
+  } while (0)
+
+#define CREATE_GRAPHCIS_PIPELINE(name, ...)                                                        \
+  do {                                                                                             \
+    auto& pipe = pipelines_[static_cast<uint32>(Pipeline::name)];                                  \
+    pipe = gpu::create_graphics_pso(device_, __VA_ARGS__);                                         \
+    FATAL_IF(!pipe, "Failed to create graphics pipeline {}", #name);                               \
+    LINFO("Created graphics pipeline {}", #name);                                                  \
+  } while (0)
+
+  CREATE_MESH_PIPELINE(
+      Forward, {
+                   .task = StageCode(shaders::meshlet_amplification, MESHLET_TASK_GROUP_SIZE).stage,
+                   .mesh = StageCode(shaders::meshlet_mesh, MESHLET_TASK_GROUP_SIZE).stage,
+                   .fragment = StageCode(shaders::meshlet_fragment).stage,
+                   .color_targets = {{.format = scene_format}},
+                   .depth_format = depth_format,
+               });
+
+  CREATE_GRAPHCIS_PIPELINE(PostProcess,
+                           {.vertex = StageCode(shaders::post_process_vertex).stage,
+                            .fragment = StageCode(shaders::post_process_fragment).stage,
+                            .color_targets = {{.format = display_format}}});
+  CREATE_GRAPHCIS_PIPELINE(
+      ImGui, {.vertex = StageCode(shaders::imgui_vertex).stage,
+              .fragment = StageCode(shaders::imgui_fragment).stage,
+              .color_targets = {{.format = display_format,
+                                 .blend = {.enabled = true,
+                                           .color = {source_alpha, one_minus_source_alpha},
+                                           .alpha = {one, one_minus_source_alpha}}}}});
+
+#undef CREATE_GRAPHCIS_PIPELINE
+#undef CREATE_MESH_PIPELINE
 }
 
-Renderer::Renderer(const InitInfo& info) {
+Renderer::Renderer(const InitInfo& info)
+    : device_(info.device),
+      latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(info.device)}),
+      delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())) {
 #ifndef __APPLE__
   FATAL("TODO support linux windows when adding vulkan support");
 #endif
-  device_ = info.device;
   FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
            "NoGraphicsAPI device does not support timestamps, cannot measure GPU frame time");
-  latest_timeline_pt_.semaphore = gpu::create_timeline_semaphore(device_);
-  FATAL_IF(!latest_timeline_pt_.semaphore, "Cannot create frame timeline");
 
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
@@ -84,12 +104,11 @@ Renderer::Renderer(const InitInfo& info) {
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
 
-  delete_queue_.emplace(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size()));
   create_graphics_pipelines();
 
   imgui_ui_.init(info.window);
 
-  FATAL_IF(!textures_.init(device_, &delete_queue_.value(), latest_timeline_pt_.semaphore, 512),
+  FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
   // TODO: maybe something other than 16 samplers...
   samplers_ = gpu::create_sampler_descriptor_heap(device_, 16);
@@ -105,10 +124,8 @@ Renderer::~Renderer() {
     return;
   }
   gpu::wait_idle(device_);
-  if (delete_queue_) {
-    delete_queue_->drain();
-    delete_queue_.reset();
-  }
+  delete_queue_.drain();
+
   imgui_ui_.shutdown();
   for (auto& frame : frames_) {
     gpu::destroy_command_pool(frame.pool);
@@ -123,11 +140,9 @@ Renderer::~Renderer() {
   scene_color_ = {};
   scene_depth_ = {};
   imgui_font_atlas_ = {};
-  resident_model_.images.clear();
+  resident_models_.clear();
   textures_.shutdown();
   gpu::destroy_sampler_descriptor_heap(std::exchange(samplers_, nullptr));
-  gpu::destroy_gpu_heap(resident_model_.geometry);
-  resident_model_ = {};
   gpu::destroy_timeline_semaphore(latest_timeline_pt_.semaphore);
   latest_timeline_pt_ = {};
   extent_ = {};
@@ -171,39 +186,65 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
   return {};
 }
 
-void Renderer::load_model(const std::filesystem::path& path) {
-  // TODO: model uploads after init
+std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Instance> instances) {
+  std::map<std::filesystem::path, std::vector<glm::vec3>> positions_by_model;
+  for (const auto& instance : instances) {
+    positions_by_model[instance.model_path].push_back(instance.position);
+  }
+
+  std::vector<std::unique_ptr<ResidentModel>> models;
+  models.reserve(positions_by_model.size());
+  Texture font;
   gpu::UploadQueue upload_queue{device_};
-  FATAL_IF(!upload_queue.valid(), "Cannot create upload queue");
-
-  { // model/imgui font upload
-    const auto model = load_static_gltf_model(path);
-    FATAL_IF(!model, "{}", model.error());
-
-    TextureUploadBatch image_uploads{textures_, upload_queue};
-    resident_model_.images.reserve(model->images.size());
-
+  if (!upload_queue.valid()) {
+    return std::unexpected{"Cannot create upload queue"};
+  }
+  TextureUploadBatch image_uploads{textures_, upload_queue};
+  if (!imgui_font_atlas_.native()) {
     auto imgui_font = image_uploads.upload(get_or_create_imgui_font_atlas());
-    FATAL_IF(!imgui_font, "{}", imgui_font.error());
+    if (!imgui_font) {
+      return std::unexpected{std::move(imgui_font.error())};
+    }
+    font = std::move(*imgui_font);
+  }
 
-    imgui_font_atlas_ = std::move(*imgui_font);
-    // TODO: centralize model uploading
+  for (const auto& [path, positions] : positions_by_model) {
+    const auto model = load_static_gltf_model(path);
+    if (!model) {
+      return std::unexpected{model.error()};
+    }
+    if (!std::in_range<uint32>(model->images.size())) {
+      return std::unexpected{std::format("{}: too many sampled images", path.string())};
+    }
+    if (auto slots = textures_.reserve_sampled_slots(static_cast<uint32>(model->images.size()),
+                                                     latest_timeline_pt_.value);
+        !slots) {
+      return std::unexpected{std::format("{}: {}", path.string(), slots.error())};
+    }
+    auto& resident = *models.emplace_back(std::make_unique<ResidentModel>());
+    resident.images.reserve(model->images.size());
     for (const auto& image : model->images) {
       auto texture = image_uploads.upload(
           image.path, {.format = gpu::Format::rgba8_unorm, .mipmaps = MipGeneration::FullChain});
-      FATAL_IF(!texture, "{}: {}", image.path.string(), texture.error());
-      resident_model_.images.push_back(std::move(*texture));
+      if (!texture) {
+        return std::unexpected{std::format("{}: {}", image.path.string(), texture.error())};
+      }
+      resident.images.push_back(std::move(*texture));
     }
-
-    // TODO: make this a class, no free functions for renderer logic like this? at least namespace
-    // it
-    set_imgui_font_atlas_binding(imgui_font_atlas_.sampled_index().value());
-
-    upload_static_model(upload_queue, *model);
-
-    // TODO: why not just use timeline and the first frame's completion can wait for it?
-    image_uploads.wait();
+    upload_static_model(upload_queue, resident, *model, positions);
   }
+
+  image_uploads.wait();
+  if (!resident_models_.empty()) {
+    gpu::wait_idle(device_);
+  }
+  resident_models_ = std::move(models);
+  if (font.native()) {
+    imgui_font_atlas_ = std::move(font);
+    set_imgui_font_atlas_binding(imgui_font_atlas_.sampled_index().value());
+  }
+  LINFO("Scene loaded (instances={}, unique models={})", instances.size(), resident_models_.size());
+  return {};
 }
 
 bool Renderer::render_frame(const CameraInfo& camera) {
@@ -228,7 +269,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     frame.completion = {};
   }
 
-  delete_queue_->tick();
+  delete_queue_.tick();
   gpu::reset_command_pool(frame.pool);
   gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
   auto* commands = gpu::begin_commands(frame.pool);
@@ -254,8 +295,13 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
   if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("%s  %u x %u", "Task / mesh", extent_.x, extent_.y);
-    ImGui::Text("%zu instances, %u meshlet candidates", resident_model_.draws.size(),
-                resident_model_.data.candidate_count);
+    size_t mesh_instances{};
+    size_t meshlet_candidates{};
+    for (const auto& model : resident_models_) {
+      mesh_instances += model->mesh_instance_count;
+      meshlet_candidates += model->data.candidate_count;
+    }
+    ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
     ImGui::Text("GPU frame %.2f ms", gpu_frame_time_ms);
   }
@@ -286,7 +332,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   gpu::set_depth_stencil(
       commands, {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
   gpu::bind_pso(commands, get_pipeline(Pipeline::Forward));
-  draw_static_model(commands, scratch, projection * view);
+  draw_static_models(commands, scratch, projection * view);
   gpu::end_render_pass(commands);
 
   gpu::barrier(commands, Stage::color_output, Access::color_write, Stage::fragment,

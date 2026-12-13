@@ -1,4 +1,4 @@
-set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/compiled_shaders")
 find_program(NOGRAPHICSAPI_SLANGC NAMES slangc REQUIRED)
 
 # Generate the runtime lookup from the same declarations as the build rules.
@@ -7,12 +7,13 @@ namespace gfx::shaders {
 struct Artifact { const char* path; const char* entry; };
 ")
 function(tvox_shader pass entry stage)
-  set(output "${shader_dir}/${pass}.${entry}.${NOGRAPHICSAPI_SHADER_EXTENSION}")
+  set(filename "${pass}.${entry}.${NOGRAPHICSAPI_SHADER_EXTENSION}")
+  set(output "${shader_dir}/${filename}")
   NoGraphicsAPI_compile_slang("${output}"
     "${PROJECT_SOURCE_DIR}/resources/shaders/passes/${pass}.slang" "${entry}" "${stage}"
     DEPENDS "${NOGRAPHICSAPI_SLANGC}")
   string(APPEND shader_manifest
-    "inline constexpr Artifact ${pass}_${stage}{\"${output}\", \"${entry}\"};\n")
+    "inline constexpr Artifact ${pass}_${stage}{\"shaders/${filename}\", \"${entry}\"};\n")
   set(shader_manifest "${shader_manifest}" PARENT_SCOPE)
   set(shader_outputs ${shader_outputs} "${output}" PARENT_SCOPE)
 endfunction()

@@ -5,13 +5,14 @@
 #include "core/Assert.hpp"
 
 void Window::init() {
-  SDL_WindowFlags window_flags{SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE};
+  SDL_WindowFlags window_flags{SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_MAXIMIZED |
+                               SDL_WINDOW_RESIZABLE};
 
 #ifdef __APPLE__
   window_flags |= SDL_WINDOW_METAL;
 #endif
 
-  window_ = SDL_CreateWindow("TVOX", 800, 800, window_flags);
+  window_ = SDL_CreateWindow("TVOX", 1280, 720, window_flags);
   FATAL_IF(!window_, "SDL_CreateWindow failed: {}", SDL_GetError());
 }
 

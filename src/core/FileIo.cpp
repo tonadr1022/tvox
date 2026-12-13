@@ -1,5 +1,8 @@
 #include "core/FileIo.hpp"
 
+#include "SDL3/SDL_error.h"
+#include "SDL3/SDL_filesystem.h"
+
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -7,12 +10,24 @@
 #include <fstream>
 #include <ios>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
 
 namespace core {
+
+std::filesystem::path resource_path(const std::filesystem::path& path) {
+  if (path.is_absolute()) {
+    return path;
+  }
+  const char* base_path = SDL_GetBasePath();
+  if (!base_path) {
+    throw std::runtime_error(std::format("Cannot locate app resources: {}", SDL_GetError()));
+  }
+  return std::filesystem::path{base_path} / path;
+}
 
 std::expected<std::vector<std::byte>, std::string>
 read_binary_file(const std::filesystem::path& path) {

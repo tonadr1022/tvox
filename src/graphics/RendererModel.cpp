@@ -7,6 +7,7 @@
 #include "Renderer.hpp"
 #include "core/Assert.hpp"
 #include "glm/ext/matrix_float4x4.hpp"
+#include "glm/ext/matrix_transform.hpp"
 #include "glm/ext/vector_float4.hpp"
 #include "glm/matrix.hpp"
 #include "instance_data_shared.h"
@@ -47,56 +48,62 @@ std::array<glm::vec4, 6> make_frustum_planes(const glm::mat4& view_projection) {
 
 } // namespace
 
-void Renderer::upload_static_model(gpu::UploadQueue& uploads, const ImportedModel& model) {
-  auto& draws = resident_model_.draws;
-  draws.reserve(model.mesh_draws.size());
+Renderer::ResidentModel::~ResidentModel() {
+  gpu::destroy_gpu_heap(geometry);
+}
+
+void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
+                                   const ImportedModel& model,
+                                   std::span<const glm::vec3> positions) {
   std::vector<InstanceGPUData> instance_data;
   std::vector<MeshGPUData> mesh_data;
   std::vector<MaterialGPUData> material_data;
   std::vector<MeshletCandidate> work;
   material_data.reserve(model.materials.size());
   for (const auto& material : model.materials) {
-    material_data.push_back(
-        {resident_model_.images.at(material.albedo_idx).sampled_index().value()});
+    material_data.push_back({resident.images.at(material.albedo_idx).sampled_index().value()});
   }
   mesh_data.reserve(model.meshes.size());
   for (const auto& mesh : model.meshes) {
     mesh_data.push_back({mesh.material_idx, mesh.meshlet_base, mesh.meshlet_count});
   }
-  for (const auto& item : model.mesh_draws) {
-    const auto& mesh = model.meshes.at(item.mesh_idx);
-    FATAL_IF(draws.size() >= UINT32_MAX || work.size() > UINT32_MAX - mesh.meshlet_count,
-             "Static model exceeds 32-bit draw limits");
-    const auto id = static_cast<uint32>(draws.size());
-    instance_data.push_back(
-        {.transform = to_shader_matrix(item.transform), .mesh_id = item.mesh_idx});
-    draws.push_back({mesh.index_offset_idx, mesh.index_count});
-    for (uint32 i = 0; i < mesh.meshlet_count; ++i) {
-      work.push_back({id, mesh.meshlet_base + i});
+  for (const auto& position : positions) {
+    const auto model_transform = glm::translate(glm::mat4{1.0f}, position);
+    for (const auto& item : model.mesh_draws) {
+      const auto& mesh = model.meshes.at(item.mesh_idx);
+      FATAL_IF(instance_data.size() >= UINT32_MAX || work.size() > UINT32_MAX - mesh.meshlet_count,
+               "Static model exceeds 32-bit draw limits");
+      const auto id = static_cast<uint32>(instance_data.size());
+      instance_data.push_back({.transform = to_shader_matrix(model_transform * item.transform),
+                               .mesh_id = item.mesh_idx});
+      for (uint32 i = 0; i < mesh.meshlet_count; ++i) {
+        work.push_back({id, mesh.meshlet_base + i});
+      }
     }
   }
+  resident.mesh_instance_count = instance_data.size();
 
   // All static geometry has one lifetime. Reserve one aligned range per stream.
   const auto aligned_bytes = []<typename T>(const std::vector<T>& stream) {
     return (stream.size() * sizeof(T) + 15) & ~size_t{15};
   };
-  resident_model_.geometry = gpu::create_gpu_heap(
+  resident.geometry = gpu::create_gpu_heap(
       device_,
       aligned_bytes(model.vertices) + aligned_bytes(model.indices) + aligned_bytes(instance_data) +
           aligned_bytes(mesh_data) + aligned_bytes(material_data) + aligned_bytes(model.meshlets) +
           aligned_bytes(model.meshlet_vertices) + aligned_bytes(model.meshlet_triangles) +
           aligned_bytes(work),
       gpu::MemoryType::gpu_only);
-  FATAL_IF(!resident_model_.geometry.owner, "Static model heap allocation failed");
-  gpu::BumpAllocator storage(resident_model_.geometry.range);
+  FATAL_IF(!resident.geometry.owner, "Static model heap allocation failed");
+  gpu::BumpAllocator storage(resident.geometry.range);
   const auto upload_stream = [&]<typename T>(const std::vector<T>& stream) {
     const auto allocation = storage.allocate<T>(stream.size());
     FATAL_IF(!allocation.gpu, "Static model stream allocation failed");
     uploads.upload_buffer(gpu::gpu_range(allocation), {stream.data(), stream.size() * sizeof(T)});
     return allocation;
   };
-  resident_model_.indices = gpu::gpu_range(upload_stream(model.indices));
-  resident_model_.data = {
+  resident.indices = gpu::gpu_range(upload_stream(model.indices));
+  resident.data = {
       .vertices = upload_stream(model.vertices).gpu,
       .instances = upload_stream(instance_data).gpu,
       .meshes = upload_stream(mesh_data).gpu,
@@ -109,26 +116,28 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, const ImportedMode
   };
 }
 
-void Renderer::draw_static_model(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                                 const glm::mat4& view_projection) const {
-  const StaticModel& data = resident_model_.data;
-  const auto& draws = resident_model_.draws;
+void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                                  const glm::mat4& view_projection) const {
   const auto transform = to_shader_matrix(view_projection);
-  const auto root = scratch.allocate_root<MeshletPassRoot>();
-  FATAL_IF(!root.cpu, "No room for mesh root");
-  *root.cpu = {.view_proj = transform,
-               .vertices = data.vertices,
-               .instances = data.instances,
-               .meshes = data.meshes,
-               .materials = data.materials,
-               .meshlets = data.meshlets,
-               .meshlet_vertices = data.meshlet_vertices,
-               .meshlet_triangles = data.meshlet_triangles,
-               .candidates = data.candidates,
-               .candidate_count = data.candidate_count};
-  std::ranges::transform(make_frustum_planes(view_projection), root.cpu->frustum_planes,
-                         [](glm::vec4 plane) { return std::bit_cast<float4>(plane); });
-  gpu::draw_meshlets(commands, root.gpu,
-                     {1 + (data.candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
+  const auto frustum_planes = make_frustum_planes(view_projection);
+  for (const auto& model : resident_models_) {
+    const StaticModel& data = model->data;
+    const auto root = scratch.allocate_root<MeshletPassRoot>();
+    FATAL_IF(!root.cpu, "No room for mesh root");
+    *root.cpu = {.view_proj = transform,
+                 .vertices = data.vertices,
+                 .instances = data.instances,
+                 .meshes = data.meshes,
+                 .materials = data.materials,
+                 .meshlets = data.meshlets,
+                 .meshlet_vertices = data.meshlet_vertices,
+                 .meshlet_triangles = data.meshlet_triangles,
+                 .candidates = data.candidates,
+                 .candidate_count = data.candidate_count};
+    std::ranges::transform(frustum_planes, root.cpu->frustum_planes,
+                           [](glm::vec4 plane) { return std::bit_cast<float4>(plane); });
+    gpu::draw_meshlets(commands, root.gpu,
+                       {1 + (data.candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
+  }
 }
 } // namespace gfx

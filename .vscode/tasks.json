@@ -2,10 +2,48 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Build and run scene",
+      "type": "process",
+      "command": "${workspaceFolder}/build_run.sh",
+      "args": ["--project", "${workspaceFolder}/resources", "--scene", "scene.toml"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Smoke test scene (200 frames)",
+      "type": "process",
+      "command": "${workspaceFolder}/build_run.sh",
+      "args": [
+        "--project",
+        "${workspaceFolder}/resources",
+        "--scene",
+        "scene.toml",
+        "--frames",
+        "200"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
       "label": "Build and run Sponza",
       "type": "process",
       "command": "${workspaceFolder}/build_run.sh",
-      "args": ["--model", "resources/models/Sponza/glTF/Sponza.gltf"],
+      "args": [
+        "--project",
+        "${workspaceFolder}/resources",
+        "--model",
+        "models/Sponza/glTF/Sponza.gltf"
+      ],
       "options": {
         "cwd": "${workspaceFolder}"
       },
@@ -19,8 +57,10 @@
       "type": "process",
       "command": "${workspaceFolder}/build_run.sh",
       "args": [
+        "--project",
+        "${workspaceFolder}/resources",
         "--model",
-        "resources/models/Sponza/glTF/Sponza.gltf",
+        "models/Sponza/glTF/Sponza.gltf",
         "--frames",
         "200"
       ],

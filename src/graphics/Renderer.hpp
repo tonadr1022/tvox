@@ -3,11 +3,16 @@
 #include "StaticModel.hpp"
 #include "TextureHeap.hpp"
 #include "debug/ImGuiUI.hpp"
+#include "scene/Scene.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <SDL3/SDL_metal.h>
 #include <array>
+#include <expected>
 #include <glm/mat4x4.hpp>
-#include <optional>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace gfx {
 struct ImportedModel;
@@ -33,7 +38,8 @@ public:
     glm::vec3 forward;
   };
 
-  void load_model(const std::filesystem::path& path);
+  [[nodiscard]]
+  std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);
   // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
 
@@ -58,22 +64,23 @@ private:
     uint64 timestamps[2]{};
   };
 
-  struct DrawItem {
-    uint32 first_index;
-    uint32 index_count;
-  };
-
   struct ResidentModel {
+    ResidentModel() = default;
+    ResidentModel(const ResidentModel&) = delete;
+    ResidentModel& operator=(const ResidentModel&) = delete;
+    ~ResidentModel();
+
     gpu::GpuHeap geometry{};
     gpu::GpuRange indices{};
-    std::vector<DrawItem> draws;
+    size_t mesh_instance_count{};
     std::vector<Texture> images;
     StaticModel data{};
   };
 
-  void upload_static_model(gpu::UploadQueue& uploads, const ImportedModel& model);
-  void draw_static_model(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                         const glm::mat4& view_projection) const;
+  void upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
+                           const ImportedModel& model, std::span<const glm::vec3> positions);
+  void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                          const glm::mat4& view_projection) const;
   void create_graphics_pipelines();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
@@ -85,8 +92,8 @@ private:
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
   TextureStore textures_;
-  std::optional<gpu::DeleteQueue> delete_queue_;
-  ResidentModel resident_model_;
+  gpu::DeleteQueue delete_queue_;
+  std::vector<std::unique_ptr<ResidentModel>> resident_models_;
   Texture imgui_font_atlas_;
   Texture scene_color_;
   Texture scene_depth_;

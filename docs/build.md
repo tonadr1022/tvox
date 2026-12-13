@@ -5,11 +5,11 @@ Use macOS 26+, Xcode with the Metal toolchain, CMake 4.1+, Ninja and Slang 2026.
 ```sh
 git submodule update --init
 cmake --preset Release
-./build_run.sh --frames 200
-./build_run.sh --model resources/models/Sponza/glTF/Sponza.gltf --frames 200
+./build_run.sh --project "$PWD/resources" --scene scene.toml
+./build_run.sh --project "$PWD/resources" --scene scene.toml --frames 200
 ```
 
-Cube is the default. [Sponza is optional](../resources/models/README.md). The runner uses Release and enables Metal validation. Bounded `--frames` runs skip the Metal HUD. Interactive runs load it and expose a **Metal HUD** checkbox in ImGui. Set `MTL_HUD_ENABLED=0` or `1` before launch to override either default.
+The default scene uses Cube models. [Sponza is optional](../resources/models/README.md). The runner uses Release, enables Metal validation, and waits for the macOS app to exit so its output stays available in the task terminal. Bounded `--frames` runs skip the Metal HUD. Interactive runs load it and expose a **Metal HUD** checkbox in ImGui. Set `MTL_HUD_ENABLED=0` or `1` before launch to override either default.
 
 ## Iteration
 

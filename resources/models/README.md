@@ -1,5 +1,19 @@
 # Model assets
 
+## Project scenes
+
+The bundled project starts at `resources/scene.toml` in the source tree.
+Use `./build_run.sh --project resources` to run against that tree while editing.
+For another project, pass its directory with `--project`. The optional `--scene`
+path and every `model` path inside a scene are relative to that project root,
+including when the scene is in a subdirectory. glTF files resolve their own
+buffers and textures relative to the glTF file.
+
+Scenes use `schema_version = 1` and a list of `[[instances]]` with unique `id`
+strings, `model` paths, and optional `[x, y, z]` `position` values that default to
+the origin. Instances referencing the same model path share its GPU assets.
+Use `--model` for a single-file preview.
+
 ## Cube
 
 The tracked model is the Khronos glTF Sample Assets Cube by Norbert Nopper

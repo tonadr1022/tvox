@@ -1,4 +1,6 @@
 #include "App.hpp"
+#include "core/FileIo.hpp"
+#include "scene/Scene.hpp"
 
 #include <charconv>
 #include <cstdint>
@@ -10,11 +12,14 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace {
 struct Options {
   std::optional<uint64_t> frame_limit;
-  bool mesh_shaders_enabled{true};
+  std::filesystem::path project_path;
+  std::filesystem::path scene_path;
   std::filesystem::path model_path;
 };
 
@@ -26,13 +31,15 @@ std::expected<Options, std::string> parse_args(int argc, const char* const* argv
     constexpr std::string_view option{"--frames"};
     std::string_view value;
 
-    if (arg == "--model") {
+    if (arg == "--project" || arg == "--scene" || arg == "--model") {
+      auto& path = arg == "--project" ? options.project_path
+                   : arg == "--scene" ? options.scene_path
+                                      : options.model_path;
       ++i;
-      if (i == argc || !options.model_path.empty() || !*argv[i] ||
-          std::string_view(argv[i]).starts_with("--")) {
-        return std::unexpected{"--model requires one glTF path"};
+      if (i == argc || !path.empty() || !*argv[i] || std::string_view(argv[i]).starts_with("--")) {
+        return std::unexpected{std::string{arg} + " requires one path"};
       }
-      options.model_path = argv[i];
+      path = argv[i];
       continue;
     }
     if (arg == option) {
@@ -44,7 +51,8 @@ std::expected<Options, std::string> parse_args(int argc, const char* const* argv
     } else if (arg.starts_with("--frames=")) {
       value = arg.substr(option.size() + 1);
     } else {
-      return std::unexpected{"usage: tvox [--model path] [--frames count]"};
+      return std::unexpected{
+          "usage: tvox [--project directory] [--scene path | --model path] [--frames count]"};
     }
 
     uint64_t frames{};
@@ -56,6 +64,9 @@ std::expected<Options, std::string> parse_args(int argc, const char* const* argv
       return std::unexpected{"--frames may only be specified once"};
     }
     frame_limit = frames;
+  }
+  if (!options.scene_path.empty() && !options.model_path.empty()) {
+    return std::unexpected{"--scene and --model are mutually exclusive"};
   }
   options.frame_limit = frame_limit;
   return options;
@@ -69,8 +80,31 @@ int main(int argc, char* argv[]) try {
     return 2;
   }
 
-  App app{args->model_path};
-  app.run(args->frame_limit);
+  const bool preview_model = !args->model_path.empty();
+  std::vector<scene::Instance> instances;
+  if (preview_model) {
+    auto model_path = std::filesystem::absolute(args->project_path / args->model_path);
+    instances.push_back({.id = "preview", .model_path = std::move(model_path)});
+  } else {
+    const auto project_root = args->project_path.empty()
+                                  ? core::resource_path("project")
+                                  : std::filesystem::absolute(args->project_path);
+    const auto scene_path =
+        args->scene_path.empty() ? std::filesystem::path{"scene.toml"} : args->scene_path;
+    auto loaded_scene = scene::load_scene(project_root, scene_path);
+    if (!loaded_scene) {
+      std::cerr << loaded_scene.error() << '\n';
+      return 1;
+    }
+    instances = std::move(*loaded_scene);
+  }
+
+  App app;
+  if (auto result = app.load_scene(instances); !result) {
+    std::cerr << result.error() << '\n';
+    return 1;
+  }
+  app.run(preview_model ? glm::vec3{0, 2, 0} : glm::vec3{0, 0.6f, 4}, args->frame_limit);
 } catch (const std::exception& error) {
   std::cerr << error.what() << '\n';
   return 1;
