@@ -116,12 +116,13 @@ std::optional<uint32> Texture::sampled_index() const {
   return binding_;
 }
 
-std::expected<void, std::string> TextureStore::init(gpu::Device* device, gpu::DeleteQueue* retired,
+std::expected<void, std::string> TextureStore::init(gpu::Device* device,
+                                                    gpu::DeleteQueue* delete_queue,
                                                     gpu::TimelineSemaphore* frame_timeline,
                                                     uint32 initial_sampled_capacity) {
   device_ = device;
   frame_timeline_ = frame_timeline;
-  retired_ = retired;
+  delete_queue_ = delete_queue;
   if (auto result = reserve_sampled_slots(initial_sampled_capacity, 0); !result) {
     return result;
   }
@@ -155,14 +156,14 @@ void TextureStore::shutdown() noexcept {
 
 std::expected<void, std::string> TextureStore::reserve_sampled_slots(uint32 additional,
                                                                      uint64 last_frame) {
-  ASSERT(retired_);
-  retired_->tick();
+  ASSERT(delete_queue_);
+  delete_queue_->tick();
   if (free_slots_.size() >= additional) {
     return {};
   }
   if (last_frame) {
     gpu::wait_timeline({.semaphore = frame_timeline_, .value = last_frame});
-    retired_->tick();
+    delete_queue_->tick();
     if (free_slots_.size() >= additional) {
       return {};
     }
@@ -256,8 +257,8 @@ void TextureStore::bind_sampled_heap(gpu::CommandBuffer* commands) const {
 
 void TextureStore::retire(Texture&& texture, uint64 last_use, gpu::RenderView* view) noexcept {
   ASSERT(texture.store_ == this && texture.native());
-  retired_->defer(last_use, [this, page = texture.page_, placement = texture.placement_,
-                             binding = texture.binding_, view]() noexcept {
+  delete_queue_->defer(last_use, [this, page = texture.page_, placement = texture.placement_,
+                                  binding = texture.binding_, view]() noexcept {
     gpu::destroy_render_view(view);
     release(page, placement, binding);
   });

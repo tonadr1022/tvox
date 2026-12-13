@@ -109,12 +109,12 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
 
-  retired_.emplace(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size()));
+  delete_queue_.emplace(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size()));
   use_mesh_shaders_ = info.enable_mesh_shaders;
   create_graphics_pipelines();
   imgui_ui_.init(info.window);
 
-  FATAL_IF(!textures_.init(device_, &retired_.value(), latest_timeline_pt_.semaphore, 512),
+  FATAL_IF(!textures_.init(device_, &delete_queue_.value(), latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
   // TODO: maybe something other than 16 samplers...
   samplers_ = gpu::create_sampler_descriptor_heap(device_, 16);
@@ -225,7 +225,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     frame.completion = {};
   }
 
-  retired_->tick();
+  delete_queue_->tick();
   gpu::reset_command_pool(frame.pool);
   gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
   auto* commands = gpu::begin_commands(frame.pool);
@@ -320,9 +320,9 @@ void Renderer::shutdown() {
     return;
   }
   gpu::wait_idle(device_);
-  if (retired_) {
-    retired_->drain();
-    retired_.reset();
+  if (delete_queue_) {
+    delete_queue_->drain();
+    delete_queue_.reset();
   }
   imgui_ui_.shutdown();
   for (auto& frame : frames_) {

@@ -52,7 +52,7 @@ private:
 
 class TextureStore {
 public:
-  std::expected<void, std::string> init(gpu::Device* device, gpu::DeleteQueue* retired,
+  std::expected<void, std::string> init(gpu::Device* device, gpu::DeleteQueue* delete_queue,
                                         gpu::TimelineSemaphore* frame_timeline,
                                         uint32 initial_sampled_capacity);
   // The device must be idle and all live Texture owners released.
@@ -78,7 +78,7 @@ private:
   std::vector<uint32> free_slots_;
   std::list<Texture::Page> pages_;
   Texture fallback_;
-  gpu::DeleteQueue* retired_{};
+  gpu::DeleteQueue* delete_queue_{};
 };
 
 enum class MipGeneration { None, FullChain };
@@ -87,7 +87,7 @@ struct ImageView {
   gpu::uint32x2 extent;
   gpu::Format format;
   gpu::ByteSpan pixels;
-  std::span<const gpu::ByteSpan> additional_mips{};
+  std::span<const gpu::ByteSpan> additional_mips;
 };
 
 struct ImageFileOptions {

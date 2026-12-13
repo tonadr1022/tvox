@@ -81,7 +81,7 @@ private:
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
   TextureStore textures_;
-  std::optional<gpu::DeleteQueue> retired_;
+  std::optional<gpu::DeleteQueue> delete_queue_;
   ResidentModel resident_model_;
   Texture imgui_font_atlas_;
   Texture scene_color_;
