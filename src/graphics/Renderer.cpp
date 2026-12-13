@@ -85,11 +85,7 @@ void Renderer::create_graphics_pipelines() {
 }
 
 std::expected<void, std::string> Renderer::init(const InitInfo& info) {
-  const auto model = load_static_gltf_model(info.model_path);
-  if (!model) {
-    return std::unexpected(model.error());
-  }
-#ifndef __AAPLE__
+#ifndef __APPLE__
   FATAL("TODO support linux windows when adding vulkan support");
 #endif
   view_ = SDL_Metal_CreateView(info.window);
@@ -109,54 +105,96 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
   use_mesh_shaders_ = info.enable_mesh_shaders;
   create_graphics_pipelines();
   imgui_ui_.init(info.window);
-  gpu::UploadQueue uploads(device_);
-  FATAL_IF(!uploads.valid(), "Cannot create staging queue");
-  if (auto result = sampled_textures_.initialize_and_upload(
-          device_, frames_[0].pool, latest_timeline_pt_, uploads, get_or_create_imgui_font_atlas(),
-          model->images);
-      !result) {
-    return result;
+  FATAL_IF(!textures_.init(device_, latest_timeline_pt_.semaphore, 512,
+                           2 * static_cast<uint32>(frames_.size())),
+           "Cannot initialize texture store");
+  // TODO: maybe something other than 16 samplers...
+  samplers_ = gpu::create_sampler_descriptor_heap(device_, 16);
+  if (!samplers_) {
+    return std::unexpected("Cannot allocate renderer sampler heap");
   }
-  upload_static_model(uploads, *model);
-  uploads.wait();
-  gpu::wait_timeline(latest_timeline_pt_);
+  gpu::write_sampler_descriptor(samplers_, 0);
+  gpu::write_sampler_descriptor(
+      samplers_, 1,
+      {.address_u = gpu::AddressMode::clamp_to_edge, .address_v = gpu::AddressMode::clamp_to_edge});
+
+  // TODO: model uploads after init
+  gpu::UploadQueue upload_queue{device_};
+  if (!upload_queue.valid()) {
+    return std::unexpected("Cannot create staging queue");
+  }
+
+  { // model/imgui font upload
+    const auto model = load_static_gltf_model(info.model_path);
+    if (!model) {
+      return std::unexpected(model.error());
+    }
+
+    TextureUploadBatch image_uploads{textures_, upload_queue};
+    resident_model_.images.reserve(model->images.size());
+
+    auto imgui_font = image_uploads.upload(get_or_create_imgui_font_atlas());
+    if (!imgui_font) {
+      return std::unexpected(std::move(imgui_font.error()));
+    }
+    imgui_font_atlas_ = std::move(*imgui_font);
+    for (const auto& image : model->images) {
+      auto texture = image_uploads.upload(
+          image.path, {.format = gpu::Format::rgba8_unorm, .mipmaps = MipGeneration::FullChain});
+      if (!texture) {
+        return std::unexpected(std::move(texture.error()));
+      }
+      resident_model_.images.push_back(std::move(*texture));
+    }
+    set_imgui_font_atlas_binding(imgui_font_atlas_.sampled_index().value());
+    // Material upload reads the sampled bindings assigned to the model images.
+    upload_static_model(upload_queue, *model);
+
+    // TODO: why not just use timeline and the first frame's completion can wait for it?
+    image_uploads.wait();
+  }
+
   LINFO("{} | {} | {} | {} draws, {} candidates", gpu::get_device_caps(device_).device_name,
         info.model_path.string(), use_mesh_shaders_ ? "task/mesh" : "indexed",
-        resident_.draws.size(), resident_.data.candidate_count);
+        resident_model_.draws.size(), resident_model_.data.candidate_count);
   return {};
 }
 
-void Renderer::release_render_target_textures() {
-  if (!color_) {
-    return;
-  }
-  gpu::destroy_render_view(color_);
-  gpu::destroy_render_view(depth_);
-  render_targets_.destroy();
-  color_ = depth_ = nullptr;
-  extent_ = {};
-}
-
-void Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint32x2 extent) {
-  if (color_) {
-    gpu::wait_timeline(latest_timeline_pt_);
-    release_render_target_textures();
-  }
+std::expected<void, std::string>
+Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint32x2 extent) {
   const gpu::uint32x3 size{extent.x, extent.y, 1};
-  const gpu::TextureDesc descriptions[] = {
-      {.extent = size,
-       .format = scene_format,
-       .usage = gpu::TextureUsage::color_attachment | gpu::TextureUsage::sampled},
-      {.extent = size,
-       .format = depth_format,
-       .usage = gpu::TextureUsage::depth_stencil_attachment}};
-  render_targets_.init(device_, commands, descriptions);
-  color_ = gpu::create_render_view(render_targets_[0]);
-  depth_ = gpu::create_render_view(render_targets_[1]);
-  FATAL_IF(!color_ || !depth_, "Cannot create render views");
-  gpu::write_texture_descriptor(sampled_textures_.descriptors, SampledTextureHeap::scene_color,
-                                render_targets_[0], gpu::TextureDescriptorType::sampled);
+  auto color =
+      textures_.create({.extent = size,
+                        .format = scene_format,
+                        .usage = gpu::TextureUsage::color_attachment | gpu::TextureUsage::sampled});
+  if (!color) {
+    return std::unexpected(std::move(color.error()));
+  }
+  auto depth = textures_.create({.extent = size,
+                                 .format = depth_format,
+                                 .usage = gpu::TextureUsage::depth_stencil_attachment});
+  if (!depth) {
+    return std::unexpected(std::move(depth.error()));
+  }
+  auto* color_view = gpu::create_render_view(color->native());
+  auto* depth_view = gpu::create_render_view(depth->native());
+  if (!color_view || !depth_view) {
+    gpu::destroy_render_view(color_view);
+    gpu::destroy_render_view(depth_view);
+    return std::unexpected("Cannot create scene render views");
+  }
+  gpu::initialize_texture(commands, color->native());
+  gpu::initialize_texture(commands, depth->native());
+  if (color_) {
+    textures_.retire(std::move(scene_color_), latest_timeline_pt_.value, color_);
+    textures_.retire(std::move(scene_depth_), latest_timeline_pt_.value, depth_);
+  }
+  scene_color_ = std::move(*color);
+  scene_depth_ = std::move(*depth);
+  color_ = color_view;
+  depth_ = depth_view;
   extent_ = extent;
+  return {};
 }
 
 bool Renderer::render_frame(const CameraInfo& camera) {
@@ -165,6 +203,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   if (frame.completion.value) {
     gpu::wait_timeline(frame.completion);
   }
+  textures_.collect_retired();
   gpu::reset_command_pool(frame.pool);
   gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
   auto* commands = gpu::begin_commands(frame.pool);
@@ -173,15 +212,22 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     return false;
   }
   if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y) {
-    resize_render_target_textures(commands, drawable.extent);
+    if (auto result = resize_render_target_textures(commands, drawable.extent); !result) {
+      LWARN("Cannot resize scene targets: {}", result.error());
+      gpu::begin_render_pass(commands, {.colors = {{.render_view = drawable.render_view,
+                                                    .load = gpu::LoadOp::clear}}});
+      gpu::end_render_pass(commands);
+      present(commands, frame);
+      return true;
+    }
   }
 
   imgui_ui_.begin_frame();
   ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
   if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("%s  %u x %u", use_mesh_shaders_ ? "Task / mesh" : "Indexed", extent_.x, extent_.y);
-    ImGui::Text("%zu instances, %u meshlet candidates", resident_.draws.size(),
-                resident_.data.candidate_count);
+    ImGui::Text("%zu instances, %u meshlet candidates", resident_model_.draws.size(),
+                resident_model_.data.candidate_count);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
     draw_metal_hud_toggle(view_);
   }
@@ -195,8 +241,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   const auto view =
       glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
 
-  gpu::set_texture_descriptor_heap(commands, sampled_textures_.descriptors);
-  gpu::set_sampler_descriptor_heap(commands, sampled_textures_.samplers);
+  textures_.bind_sampled_heap(commands);
+  gpu::set_sampler_descriptor_heap(commands, samplers_);
   using gpu::Access;
   using gpu::Stage;
   gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests,
@@ -222,40 +268,57 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   gpu::bind_pso(commands, get_pipeline(Pipeline::PostProcess));
   const auto root = scratch.allocate_root<PostProcessRoot>();
   FATAL_IF(!root.cpu, "No room for post process root");
-  *root.cpu = {.mult = 1.f, .tex = SampledTextureHeap::scene_color};
+  *root.cpu = {.mult = 1.f, .tex = scene_color_.sampled_index().value()};
   gpu::draw(commands, root.gpu, 3);
   draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
   gpu::end_render_pass(commands);
+  present(commands, frame);
+  return true;
+}
+
+void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {
   gpu::end_commands(commands);
   ++latest_timeline_pt_.value;
   gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_timeline_pt_});
   frame.completion = latest_timeline_pt_;
   frame_index_ = (frame_index_ + 1) % frames_.size();
-  return true;
 }
 
 Renderer::~Renderer() {
   shutdown();
 }
+
 void Renderer::shutdown() {
   if (!device_) {
     return;
   }
   gpu::wait_idle(device_);
   imgui_ui_.shutdown();
-  for (const auto& frame : frames_) {
+  for (auto& frame : frames_) {
     gpu::destroy_command_pool(frame.pool);
     gpu::destroy_gpu_heap(frame.scratch);
+    frame = {};
   }
-  for (auto* pipeline : pipelines_) {
-    gpu::destroy_pso(pipeline);
+  for (auto*& pipeline : pipelines_) {
+    gpu::destroy_pso(std::exchange(pipeline, nullptr));
   }
-  sampled_textures_.destroy();
-  release_render_target_textures();
-  gpu::destroy_gpu_heap(resident_.geometry);
+  gpu::destroy_render_view(std::exchange(color_, nullptr));
+  gpu::destroy_render_view(std::exchange(depth_, nullptr));
+  scene_color_ = {};
+  scene_depth_ = {};
+  imgui_font_atlas_ = {};
+  resident_model_.images.clear();
+  textures_.shutdown();
+  gpu::destroy_sampler_descriptor_heap(std::exchange(samplers_, nullptr));
+  gpu::destroy_gpu_heap(resident_model_.geometry);
+  resident_model_ = {};
   gpu::destroy_timeline_semaphore(latest_timeline_pt_.semaphore);
+  latest_timeline_pt_ = {};
   gpu::destroy_device(device_);
   device_ = nullptr;
   SDL_Metal_DestroyView(view_);
+  view_ = nullptr;
+  extent_ = {};
+  frame_index_ = 0;
 }
 } // namespace gfx

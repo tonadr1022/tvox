@@ -20,7 +20,7 @@ struct Mesh {
   uint32_t meshlet_count;
 };
 
-struct ModelDraw {
+struct MeshDraw {
   uint32_t mesh_idx{};
   glm::mat4 transform{1.0f};
 };
@@ -32,13 +32,18 @@ struct Material {
 struct ImportedModel {
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;
-  std::vector<ModelDraw> draws;
+  std::vector<MeshDraw> mesh_draws;
   std::vector<Mesh> meshes;
   std::vector<MeshletGPUData> meshlets;
   std::vector<uint32_t> meshlet_vertices;
   std::vector<MeshletTriangle> meshlet_triangles;
   std::vector<Material> materials;
-  std::vector<std::filesystem::path> images;
+
+  struct ImageParams {
+    std::filesystem::path path;
+  };
+
+  std::vector<ImageParams> images;
 };
 
 std::expected<ImportedModel, std::string> load_static_gltf_model(const std::filesystem::path& path);

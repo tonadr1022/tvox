@@ -1,48 +1,121 @@
 #pragma once
+
+#include <NoGraphicsAPIUtility/delete_queue.hpp>
 #include <NoGraphicsAPIUtility/texture_allocator.hpp>
 #include <NoGraphicsAPIUtility/upload_queue.hpp>
 #include <expected>
 #include <filesystem>
+#include <limits>
+#include <list>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 namespace gfx {
-// Textures sharing a lifetime occupy a single placement heap.
-class TextureHeap {
+class TextureStore;
+
+class Texture {
 public:
-  void init(gpu::Device* device, gpu::CommandBuffer* commands,
-            std::span<const gpu::TextureDesc> descriptions);
-  void destroy();
-  gpu::Texture* operator[](size_t index) const {
-    return textures_.at(index).texture;
+  Texture() = default;
+  // Transfer in-flight render resources to TextureStore::retire before releasing the owner.
+  ~Texture();
+  Texture(Texture&& other) noexcept;
+  Texture& operator=(Texture&& other) noexcept;
+  Texture(const Texture&) = delete;
+  Texture& operator=(const Texture&) = delete;
+
+  gpu::Texture* native() const {
+    return placement_.texture;
   }
+  std::optional<uint32> sampled_index() const;
 
 private:
-  gpu::TextureHeap heap_{};
-  std::optional<gpu::TextureAllocator> allocator_;
-  std::vector<gpu::PlacedTexture> textures_;
+  friend class TextureStore;
+  struct Page {
+    Page(gpu::Device* device, gpu::TextureHeap heap, uint32 capacity);
+    ~Page();
+
+    gpu::TextureHeap heap;
+    gpu::TextureAllocator allocator;
+    uint32 live{};
+  };
+
+  static constexpr uint32 no_binding = std::numeric_limits<uint32>::max();
+  Texture(TextureStore* store, Page* page, gpu::PlacedTexture placement);
+
+  TextureStore* store_{};
+  Page* page_{};
+  gpu::PlacedTexture placement_{};
+  uint32 binding_ = no_binding;
 };
 
-struct Image {
-  const byte* rgba;
-  uint32 width;
-  uint32 height;
+class TextureStore {
+public:
+  std::expected<void, std::string> init(gpu::Device* device, gpu::TimelineSemaphore* frame_timeline,
+                                        uint32 initial_sampled_capacity, uint32 retire_capacity);
+  // The device must be idle and all live Texture owners released.
+  void shutdown() noexcept;
+
+  // Reserve free slots at a frame boundary. last_frame covers all submissions using the heap.
+  std::expected<void, std::string> reserve_sampled_slots(uint32 additional, uint64 last_frame);
+  std::expected<Texture, std::string> create(const gpu::TextureDesc& desc);
+  void bind_sampled_heap(gpu::CommandBuffer* commands) const;
+  // Transfers ownership of the optional view as well as the texture.
+  void retire(Texture&& texture, uint64 last_use, gpu::RenderView* view = nullptr) noexcept;
+  void collect_retired() noexcept;
+
+private:
+  friend class Texture;
+  friend class TextureUploadBatch;
+  std::expected<Texture, std::string> place(const gpu::TextureDesc& desc);
+  void release(Texture::Page* page, gpu::PlacedTexture placement, uint32 binding) noexcept;
+
+  gpu::Device* device_{};
+  gpu::TimelineSemaphore* frame_timeline_{};
+  gpu::TextureDescriptorHeap* descriptors_{};
+  std::vector<bool> occupied_;
+  std::vector<uint32> free_slots_;
+  std::list<Texture::Page> pages_;
+  std::optional<gpu::DeleteQueue> retired_;
+  Texture fallback_;
 };
 
-struct SampledTextureHeap {
-  static constexpr uint32 scene_color = 0;
-  static constexpr uint32 font = 1;
-  static constexpr uint32 first_material = 2;
-  TextureHeap images;
-  gpu::TextureDescriptorHeap* descriptors{};
-  gpu::SamplerDescriptorHeap* samplers{};
+enum class MipGeneration { None, FullChain };
 
-  std::expected<void, std::string>
-  initialize_and_upload(gpu::Device* device, gpu::CommandPool* pool, gpu::TimelinePoint& completion,
-                        gpu::UploadQueue& uploads, Image atlas,
-                        std::span<const std::filesystem::path> paths);
-  void destroy();
+struct ImageView {
+  gpu::uint32x2 extent;
+  gpu::Format format;
+  gpu::ByteSpan pixels;
+  std::span<const gpu::ByteSpan> additional_mips{};
+};
+
+struct ImageFileOptions {
+  gpu::Format format;
+  MipGeneration mipmaps = MipGeneration::None;
+};
+
+class TextureUploadBatch {
+public:
+  // The staging queue must use queue zero. Wait before releasing uploaded textures.
+  TextureUploadBatch(TextureStore& store, gpu::UploadQueue& uploads);
+  ~TextureUploadBatch();
+  TextureUploadBatch(const TextureUploadBatch&) = delete;
+  TextureUploadBatch& operator=(const TextureUploadBatch&) = delete;
+
+  std::expected<Texture, std::string> upload(ImageView image,
+                                             MipGeneration mipmaps = MipGeneration::None);
+  std::expected<Texture, std::string> upload(const std::filesystem::path& path,
+                                             ImageFileOptions options);
+  void wait() noexcept;
+
+private:
+  friend class TextureStore;
+  bool initialize(const Texture& texture) noexcept;
+
+  TextureStore& store_;
+  gpu::UploadQueue& uploads_;
+  gpu::CommandPool* pool_{};
+  gpu::TimelinePoint completion_{};
 };
 } // namespace gfx

@@ -58,6 +58,7 @@ private:
     gpu::GpuHeap geometry{};
     gpu::GpuRange indices{};
     std::vector<DrawItem> draws;
+    std::vector<Texture> images;
     StaticModel data{};
   };
 
@@ -65,8 +66,9 @@ private:
   void draw_static_model(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                          const glm::mat4& view_projection) const;
   void create_graphics_pipelines();
-  void resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint32x2 extent);
-  void release_render_target_textures();
+  std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
+                                                                 gpu::uint32x2 extent);
+  void present(gpu::CommandBuffer* commands, Frame& frame);
 
   SDL_MetalView view_{};
   gpu::Device* device_{};
@@ -74,9 +76,12 @@ private:
   std::array<Frame, 2> frames_{};
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
-  ResidentModel resident_;
-  SampledTextureHeap sampled_textures_;
-  TextureHeap render_targets_;
+  TextureStore textures_;
+  ResidentModel resident_model_;
+  Texture imgui_font_atlas_;
+  Texture scene_color_;
+  Texture scene_depth_;
+  gpu::SamplerDescriptorHeap* samplers_{};
   gpu::uint32x2 extent_{};
   gpu::RenderView* color_{};
   gpu::RenderView* depth_{};

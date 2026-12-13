@@ -216,7 +216,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
         if (node.mesh) {
           const auto mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
           for (const uint32_t primitive_idx : primitive_indices_for_mesh[mesh_idx]) {
-            model.draws.emplace_back(ModelDraw{
+            model.mesh_draws.emplace_back(MeshDraw{
                 .mesh_idx = primitive_idx,
                 .transform = world_transform,
             });
@@ -243,13 +243,16 @@ load_static_gltf_model(const std::filesystem::path& path) {
     auto& index = image_indices[texture->image - data->images];
     if (index == UINT32_MAX) {
       index = static_cast<uint32_t>(model.images.size());
-      model.images.push_back(parent_dir / texture->image->uri);
+      model.images.emplace_back(ImportedModel::ImageParams{
+          .path = parent_dir / std::string(texture->image->uri),
+      });
     }
     model.materials.push_back({.albedo_idx = index});
   }
-  if (model.draws.empty() || model.meshlets.empty()) {
+  if (model.mesh_draws.empty() || model.meshlets.empty()) {
     return std::unexpected(std::format("No indexed triangles in {}", path.string()));
   }
   return model;
 }
+
 } // namespace gfx
