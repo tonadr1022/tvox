@@ -6,7 +6,7 @@
             "type": "lldb",
             "request": "launch",
             "program": "${workspaceFolder}/build/Debug/src/tvox",
-            "args": [],
+            "args": ["--model", "resources/models/Cube/glTF/Cube.gltf"],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
             "environment": [],

@@ -14,20 +14,27 @@ struct ImportedModel;
 
 class Renderer {
 public:
-  Renderer() = default;
-  ~Renderer();
   struct InitInfo {
     SDL_Window* window{};
-    std::filesystem::path model_path;
-    bool enable_mesh_shaders{};
+    gpu::Device* device{};
   };
+
+  explicit Renderer(const InitInfo& info);
+
+  Renderer(const Renderer&) = delete;
+  Renderer& operator=(const Renderer&) = delete;
+  Renderer(Renderer&&) = delete;
+  Renderer& operator=(Renderer&&) = delete;
+
+  ~Renderer();
 
   struct CameraInfo {
     glm::vec3 position;
     glm::vec3 forward;
   };
 
-  std::expected<void, std::string> init(const InitInfo& info);
+  void load_model(const std::filesystem::path& path);
+  // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
 
   void process_imgui_event(const SDL_Event& event) {
@@ -41,8 +48,6 @@ public:
   bool imgui_wants_keyboard() const {
     return imgui_ui_.wants_keyboard();
   }
-
-  void shutdown();
 
 private:
   struct Frame {
@@ -74,7 +79,6 @@ private:
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
 
-  SDL_MetalView view_{};
   gpu::Device* device_{};
   ImGuiUI imgui_ui_;
   std::array<Frame, 2> frames_{};
@@ -98,7 +102,5 @@ private:
   gpu::PSO* get_pipeline(Pipeline id) const {
     return pipelines_[static_cast<size_t>(id)];
   }
-
-  bool use_mesh_shaders_{};
 };
 } // namespace gfx

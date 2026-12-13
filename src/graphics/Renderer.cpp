@@ -5,13 +5,10 @@
 #include "NoGraphicsAPI/types.h"
 #include "NoGraphicsAPIUtility/bump_allocator.hpp"
 #include "NoGraphicsAPIUtility/upload_queue.hpp"
-#include "SDL3/SDL_error.h"
-#include "SDL3/SDL_metal.h"
 #include "core/Assert.hpp"
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
-#include "debug/MetalHud.hpp"
 #include "glm/trigonometric.hpp"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
@@ -48,25 +45,12 @@ void Renderer::create_graphics_pipelines() {
   auto& forward = pipelines_[static_cast<size_t>(Pipeline::Forward)];
   auto& post_process = pipelines_[static_cast<size_t>(Pipeline::PostProcess)];
   auto& imgui = pipelines_[static_cast<size_t>(Pipeline::ImGui)];
-  if (use_mesh_shaders_) {
-    forward = gpu::create_mesh_pso(
-        device_, {.task = StageCode(shaders::meshlet_amplification, MESHLET_TASK_GROUP_SIZE).stage,
-                  .mesh = StageCode(shaders::meshlet_mesh, MESHLET_TASK_GROUP_SIZE).stage,
-                  .fragment = StageCode(shaders::meshlet_fragment).stage,
-                  .color_targets = {{.format = scene_format}},
-                  .depth_format = depth_format});
-    if (!forward) {
-      LWARN("Mesh pipeline unavailable, using indexed geometry");
-      use_mesh_shaders_ = false;
-    }
-  }
-  if (!use_mesh_shaders_) {
-    forward =
-        gpu::create_graphics_pso(device_, {.vertex = StageCode(shaders::basic_tri_vertex).stage,
-                                           .fragment = StageCode(shaders::basic_tri_fragment).stage,
-                                           .color_targets = {{.format = scene_format}},
-                                           .depth_format = depth_format});
-  }
+  forward = gpu::create_mesh_pso(
+      device_, {.task = StageCode(shaders::meshlet_amplification, MESHLET_TASK_GROUP_SIZE).stage,
+                .mesh = StageCode(shaders::meshlet_mesh, MESHLET_TASK_GROUP_SIZE).stage,
+                .fragment = StageCode(shaders::meshlet_fragment).stage,
+                .color_targets = {{.format = scene_format}},
+                .depth_format = depth_format});
   FATAL_IF(!forward, "Cannot create forward pipeline");
   post_process = gpu::create_graphics_pso(
       device_, {.vertex = StageCode(shaders::post_process_vertex).stage,
@@ -84,22 +68,13 @@ void Renderer::create_graphics_pipelines() {
   FATAL_IF(!imgui, "Cannot create ImGui pipeline");
 }
 
-std::expected<void, std::string> Renderer::init(const InitInfo& info) {
+Renderer::Renderer(const InitInfo& info) {
 #ifndef __APPLE__
   FATAL("TODO support linux windows when adding vulkan support");
 #endif
-
-  view_ = SDL_Metal_CreateView(info.window);
-  FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
-
-  const auto device_init_result =
-      gpu::create_device({.window = SDL_Metal_GetLayer(view_), .swapchain_format = display_format});
-  device_ = device_init_result.device;
-  FATAL_IF(!device_, "NoGraphicsAPI device creation failed ({})",
-           static_cast<int>(device_init_result.error));
+  device_ = info.device;
   FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
-           "NoGraphicsAPI device does not support timestamps");
-
+           "NoGraphicsAPI device does not support timestamps, cannot measure GPU frame time");
   latest_timeline_pt_.semaphore = gpu::create_timeline_semaphore(device_);
   FATAL_IF(!latest_timeline_pt_.semaphore, "Cannot create frame timeline");
 
@@ -110,8 +85,8 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
   }
 
   delete_queue_.emplace(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size()));
-  use_mesh_shaders_ = info.enable_mesh_shaders;
   create_graphics_pipelines();
+
   imgui_ui_.init(info.window);
 
   FATAL_IF(!textures_.init(device_, &delete_queue_.value(), latest_timeline_pt_.semaphore, 512),
@@ -123,47 +98,40 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
   gpu::write_sampler_descriptor(
       samplers_, 1,
       {.address_u = gpu::AddressMode::clamp_to_edge, .address_v = gpu::AddressMode::clamp_to_edge});
+}
 
-  // TODO: model uploads after init
-  gpu::UploadQueue upload_queue{device_};
-  if (!upload_queue.valid()) {
-    return std::unexpected("Cannot create staging queue");
+Renderer::~Renderer() {
+  if (!device_) {
+    return;
   }
-
-  { // model/imgui font upload
-    const auto model = load_static_gltf_model(info.model_path);
-    if (!model) {
-      return std::unexpected(model.error());
-    }
-
-    TextureUploadBatch image_uploads{textures_, upload_queue};
-    resident_model_.images.reserve(model->images.size());
-
-    auto imgui_font = image_uploads.upload(get_or_create_imgui_font_atlas());
-    if (!imgui_font) {
-      return std::unexpected(std::move(imgui_font.error()));
-    }
-    imgui_font_atlas_ = std::move(*imgui_font);
-    for (const auto& image : model->images) {
-      auto texture = image_uploads.upload(
-          image.path, {.format = gpu::Format::rgba8_unorm, .mipmaps = MipGeneration::FullChain});
-      if (!texture) {
-        return std::unexpected(std::move(texture.error()));
-      }
-      resident_model_.images.push_back(std::move(*texture));
-    }
-    set_imgui_font_atlas_binding(imgui_font_atlas_.sampled_index().value());
-    // Material upload reads the sampled bindings assigned to the model images.
-    upload_static_model(upload_queue, *model);
-
-    // TODO: why not just use timeline and the first frame's completion can wait for it?
-    image_uploads.wait();
+  gpu::wait_idle(device_);
+  if (delete_queue_) {
+    delete_queue_->drain();
+    delete_queue_.reset();
   }
-
-  LINFO("{} | {} | {} | {} draws, {} candidates", gpu::get_device_caps(device_).device_name,
-        info.model_path.string(), use_mesh_shaders_ ? "task/mesh" : "indexed",
-        resident_model_.draws.size(), resident_model_.data.candidate_count);
-  return {};
+  imgui_ui_.shutdown();
+  for (auto& frame : frames_) {
+    gpu::destroy_command_pool(frame.pool);
+    gpu::destroy_gpu_heap(frame.scratch);
+    frame = {};
+  }
+  for (auto*& pipeline : pipelines_) {
+    gpu::destroy_pso(std::exchange(pipeline, nullptr));
+  }
+  gpu::destroy_render_view(std::exchange(color_, nullptr));
+  gpu::destroy_render_view(std::exchange(depth_, nullptr));
+  scene_color_ = {};
+  scene_depth_ = {};
+  imgui_font_atlas_ = {};
+  resident_model_.images.clear();
+  textures_.shutdown();
+  gpu::destroy_sampler_descriptor_heap(std::exchange(samplers_, nullptr));
+  gpu::destroy_gpu_heap(resident_model_.geometry);
+  resident_model_ = {};
+  gpu::destroy_timeline_semaphore(latest_timeline_pt_.semaphore);
+  latest_timeline_pt_ = {};
+  extent_ = {};
+  frame_index_ = 0;
 }
 
 std::expected<void, std::string>
@@ -201,6 +169,41 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
   depth_ = depth_view;
   extent_ = extent;
   return {};
+}
+
+void Renderer::load_model(const std::filesystem::path& path) {
+  // TODO: model uploads after init
+  gpu::UploadQueue upload_queue{device_};
+  FATAL_IF(!upload_queue.valid(), "Cannot create upload queue");
+
+  { // model/imgui font upload
+    const auto model = load_static_gltf_model(path);
+    FATAL_IF(!model, "{}", model.error());
+
+    TextureUploadBatch image_uploads{textures_, upload_queue};
+    resident_model_.images.reserve(model->images.size());
+
+    auto imgui_font = image_uploads.upload(get_or_create_imgui_font_atlas());
+    FATAL_IF(!imgui_font, "{}", imgui_font.error());
+
+    imgui_font_atlas_ = std::move(*imgui_font);
+    // TODO: centralize model uploading
+    for (const auto& image : model->images) {
+      auto texture = image_uploads.upload(
+          image.path, {.format = gpu::Format::rgba8_unorm, .mipmaps = MipGeneration::FullChain});
+      FATAL_IF(!texture, "{}: {}", image.path.string(), texture.error());
+      resident_model_.images.push_back(std::move(*texture));
+    }
+
+    // TODO: make this a class, no free functions for renderer logic like this? at least namespace
+    // it
+    set_imgui_font_atlas_binding(imgui_font_atlas_.sampled_index().value());
+
+    upload_static_model(upload_queue, *model);
+
+    // TODO: why not just use timeline and the first frame's completion can wait for it?
+    image_uploads.wait();
+  }
 }
 
 bool Renderer::render_frame(const CameraInfo& camera) {
@@ -250,12 +253,11 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   imgui_ui_.begin_frame();
   ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
   if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::Text("%s  %u x %u", use_mesh_shaders_ ? "Task / mesh" : "Indexed", extent_.x, extent_.y);
+    ImGui::Text("%s  %u x %u", "Task / mesh", extent_.x, extent_.y);
     ImGui::Text("%zu instances, %u meshlet candidates", resident_model_.draws.size(),
                 resident_model_.data.candidate_count);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
     ImGui::Text("GPU frame %.2f ms", gpu_frame_time_ms);
-    draw_metal_hud_toggle(view_);
   }
   ImGui::End();
   imgui_ui_.end_frame();
@@ -311,45 +313,4 @@ void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {
   frame_index_ = (frame_index_ + 1) % frames_.size();
 }
 
-Renderer::~Renderer() {
-  shutdown();
-}
-
-void Renderer::shutdown() {
-  if (!device_) {
-    return;
-  }
-  gpu::wait_idle(device_);
-  if (delete_queue_) {
-    delete_queue_->drain();
-    delete_queue_.reset();
-  }
-  imgui_ui_.shutdown();
-  for (auto& frame : frames_) {
-    gpu::destroy_command_pool(frame.pool);
-    gpu::destroy_gpu_heap(frame.scratch);
-    frame = {};
-  }
-  for (auto*& pipeline : pipelines_) {
-    gpu::destroy_pso(std::exchange(pipeline, nullptr));
-  }
-  gpu::destroy_render_view(std::exchange(color_, nullptr));
-  gpu::destroy_render_view(std::exchange(depth_, nullptr));
-  scene_color_ = {};
-  scene_depth_ = {};
-  imgui_font_atlas_ = {};
-  resident_model_.images.clear();
-  textures_.shutdown();
-  gpu::destroy_sampler_descriptor_heap(std::exchange(samplers_, nullptr));
-  gpu::destroy_gpu_heap(resident_model_.geometry);
-  resident_model_ = {};
-  gpu::destroy_timeline_semaphore(latest_timeline_pt_.semaphore);
-  latest_timeline_pt_ = {};
-  gpu::destroy_device(device_);
-  device_ = nullptr;
-  SDL_Metal_DestroyView(view_);
-  view_ = nullptr;
-  extent_ = {};
-  frame_index_ = 0;
-}
 } // namespace gfx

@@ -1,44 +1,60 @@
 {
-	"version": "2.0.0",
-	"tasks": [
-		{
-			"label": "CMake: build (Debug)",
-			"type": "shell",
-			"command": "cmake",
-			"args": [
-				"--build",
-				"${workspaceFolder}/build/Debug"
-			],
-			"group": "build",
-			"problemMatcher": [
-				"$gcc"
-			]
-		},
-		{
-			"label": "CMake: build (Release)",
-			"type": "shell",
-			"command": "cmake",
-			"args": [
-				"--build",
-				"${workspaceFolder}/build/Release"
-			],
-			"group": "build",
-			"problemMatcher": [
-				"$gcc"
-			]
-		},
-		{
-			"label": "CMake: build (DebugASan)",
-			"type": "shell",
-			"command": "cmake",
-			"args": [
-				"--build",
-				"${workspaceFolder}/build/DebugASan"
-			],
-			"group": "build",
-			"problemMatcher": [
-				"$gcc"
-			]
-		}
-	]
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build and run Sponza",
+      "type": "process",
+      "command": "${workspaceFolder}/build_run.sh",
+      "args": ["--model", "resources/models/Sponza/glTF/Sponza.gltf"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Smoke test Sponza (200 frames)",
+      "type": "process",
+      "command": "${workspaceFolder}/build_run.sh",
+      "args": [
+        "--model",
+        "resources/models/Sponza/glTF/Sponza.gltf",
+        "--frames",
+        "200"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "CMake: build (Debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "${workspaceFolder}/build/Debug"],
+      "group": "build",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "CMake: build (Release)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "${workspaceFolder}/build/Release"],
+      "group": "build",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "CMake: build (DebugASan)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "${workspaceFolder}/build/DebugASan"],
+      "group": "build",
+      "problemMatcher": ["$gcc"]
+    }
+  ]
 }

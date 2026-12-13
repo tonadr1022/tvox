@@ -6,7 +6,6 @@
 #include "NoGraphicsAPIUtility/upload_queue.hpp"
 #include "Renderer.hpp"
 #include "core/Assert.hpp"
-#include "forward_pass_shared.h"
 #include "glm/ext/matrix_float4x4.hpp"
 #include "glm/ext/vector_float4.hpp"
 #include "glm/matrix.hpp"
@@ -115,36 +114,21 @@ void Renderer::draw_static_model(gpu::CommandBuffer* commands, gpu::BumpAllocato
   const StaticModel& data = resident_model_.data;
   const auto& draws = resident_model_.draws;
   const auto transform = to_shader_matrix(view_projection);
-  if (use_mesh_shaders_) {
-    const auto root = scratch.allocate_root<MeshletPassRoot>();
-    FATAL_IF(!root.cpu, "No room for mesh root");
-    *root.cpu = {.view_proj = transform,
-                 .vertices = data.vertices,
-                 .instances = data.instances,
-                 .meshes = data.meshes,
-                 .materials = data.materials,
-                 .meshlets = data.meshlets,
-                 .meshlet_vertices = data.meshlet_vertices,
-                 .meshlet_triangles = data.meshlet_triangles,
-                 .candidates = data.candidates,
-                 .candidate_count = data.candidate_count};
-    std::ranges::transform(make_frustum_planes(view_projection), root.cpu->frustum_planes,
-                           [](glm::vec4 plane) { return std::bit_cast<float4>(plane); });
-    gpu::draw_meshlets(commands, root.gpu,
-                       {1 + (data.candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
-  } else {
-    for (uint32 id = 0; id < draws.size(); ++id) {
-      const auto root = scratch.allocate_root<ForwardRoot>();
-      FATAL_IF(!root.cpu, "No room for indexed root");
-      *root.cpu = {.view_proj = transform,
-                   .vertices = data.vertices,
-                   .instance_data = data.instances,
-                   .mesh_data = data.meshes,
-                   .material_data = data.materials,
-                   .instance_id = id};
-      gpu::draw_indexed(commands, root.gpu, resident_model_.indices, gpu::IndexType::uint32,
-                        draws[id].index_count, 1, draws[id].first_index);
-    }
-  }
+  const auto root = scratch.allocate_root<MeshletPassRoot>();
+  FATAL_IF(!root.cpu, "No room for mesh root");
+  *root.cpu = {.view_proj = transform,
+               .vertices = data.vertices,
+               .instances = data.instances,
+               .meshes = data.meshes,
+               .materials = data.materials,
+               .meshlets = data.meshlets,
+               .meshlet_vertices = data.meshlet_vertices,
+               .meshlet_triangles = data.meshlet_triangles,
+               .candidates = data.candidates,
+               .candidate_count = data.candidate_count};
+  std::ranges::transform(make_frustum_planes(view_projection), root.cpu->frustum_planes,
+                         [](glm::vec4 plane) { return std::bit_cast<float4>(plane); });
+  gpu::draw_meshlets(commands, root.gpu,
+                     {1 + (data.candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
 }
 } // namespace gfx

@@ -6,7 +6,6 @@ Use macOS 26+, Xcode with the Metal toolchain, CMake 4.1+, Ninja and Slang 2026.
 git submodule update --init
 cmake --preset Release
 ./build_run.sh --frames 200
-./build_run.sh --frames 200 --mesh-shaders=off
 ./build_run.sh --model resources/models/Sponza/glTF/Sponza.gltf --frames 200
 ```
 

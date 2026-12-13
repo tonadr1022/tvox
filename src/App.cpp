@@ -17,26 +17,30 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <expected>
 #include <filesystem>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <optional>
-#include <string>
 
-std::expected<void, std::string> App::init(bool mesh_shaders_enabled,
-                                           const std::filesystem::path& model_path) {
+App::App(const std::filesystem::path& model_path) {
   use_default_cube_ = model_path.empty();
-  if (!SDL_Init(SDL_INIT_VIDEO)) {
-    return std::unexpected(SDL_GetError());
-  }
+  FATAL_IF(!SDL_Init(SDL_INIT_VIDEO), "SDL_Init failed: {}", SDL_GetError());
 
   window_.init();
 
-  return renderer_.init(
-      {.window = window_.get_window(),
-       .model_path = use_default_cube_ ? std::filesystem::path(TVOX_CUBE_PATH) : model_path,
-       .enable_mesh_shaders = mesh_shaders_enabled});
+  view_ = SDL_Metal_CreateView(window_.get_window());
+  FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
+  const auto device_init_result = gpu::create_device(
+      // TODO: 1 spot for swapchain format.
+      {.window = SDL_Metal_GetLayer(view_), .swapchain_format = gpu::Format::bgra8_unorm});
+  FATAL_IF(!device_init_result.device, "NoGraphicsAPI device creation failed ({})",
+           static_cast<int>(device_init_result.error));
+  device_ = device_init_result.device;
+
+  renderer_ = make_scoped<gfx::Renderer>(
+      gfx::Renderer::InitInfo{.window = window_.get_window(), .device = device_});
+
+  renderer_->load_model(model_path);
 }
 
 void App::run(std::optional<uint64_t> max_frames) {
@@ -52,7 +56,7 @@ void App::run(std::optional<uint64_t> max_frames) {
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
-      renderer_.process_imgui_event(event);
+      renderer_->process_imgui_event(event);
       switch (event.type) {
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
       case SDL_EVENT_QUIT: {
@@ -60,7 +64,7 @@ void App::run(std::optional<uint64_t> max_frames) {
         continue;
       }
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (event.button.button == SDL_BUTTON_RIGHT && !renderer_.imgui_wants_mouse()) {
+        if (event.button.button == SDL_BUTTON_RIGHT && !renderer_->imgui_wants_mouse()) {
           mouse_look = true;
           SDL_SetWindowRelativeMouseMode(window_.get_window(), true);
         }
@@ -93,16 +97,16 @@ void App::run(std::optional<uint64_t> max_frames) {
                             std::sin(yaw_radians) * std::cos(pitch_radians)};
     const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3{0, 1, 0}));
     glm::vec3 offset{};
-    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_W]) {
+    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_W]) {
       offset += forward;
     }
-    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_S]) {
+    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_S]) {
       offset -= forward;
     }
-    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_A]) {
+    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_A]) {
       offset -= right;
     }
-    if (!renderer_.imgui_wants_keyboard() && keys[SDL_SCANCODE_D]) {
+    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_D]) {
       offset += right;
     }
 
@@ -110,7 +114,7 @@ void App::run(std::optional<uint64_t> max_frames) {
       position += glm::normalize(offset) * (5.f * delta_time);
     }
 
-    if (renderer_.render_frame({.position = position, .forward = forward})) {
+    if (renderer_->render_frame({.position = position, .forward = forward})) {
       ++rendered_frames;
     } else {
       SDL_Delay(10);
@@ -121,7 +125,13 @@ void App::run(std::optional<uint64_t> max_frames) {
 }
 
 App::~App() {
-  renderer_.shutdown();
+  renderer_.reset();
+
+  gpu::destroy_device(device_);
+
+  SDL_Metal_DestroyView(view_);
+
   window_.shutdown();
+
   SDL_Quit();
 }
