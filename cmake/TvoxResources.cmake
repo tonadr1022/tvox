@@ -2,6 +2,8 @@ function(tvox_configure_resources target)
   set(project_root "${PROJECT_SOURCE_DIR}/resources")
   set(project_files
     scene.toml
+    fonts/ComicMono.ttf
+    fonts/ComicMono-LICENSE.txt
     models/Cube/LICENSE.md
     models/Cube/glTF/Cube.gltf
     models/Cube/glTF/Cube.bin

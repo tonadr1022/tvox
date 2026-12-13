@@ -1,6 +1,5 @@
 #include "App.hpp"
 
-#include "ImGuiConsoleUI.hpp"
 #include "SDL3/SDL_error.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_init.h"
@@ -23,6 +22,10 @@
 #include <optional>
 
 App::App() {
+#ifdef __APPLE__
+  SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
+#endif
+
   FATAL_IF(!SDL_Init(SDL_INIT_VIDEO), "SDL_Init failed: {}", SDL_GetError());
 
   Logger::init();
@@ -122,9 +125,21 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
       continue;
     }
 
+    ImGuiStyle& style = ImGui::GetStyle();
+    const bool cmd_or_ctrl = ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl;
+
+    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Equal)) {
+      style.FontSizeBase = std::min(style.FontSizeBase + 2.0f, 48.0f);
+    }
+    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Minus)) {
+      style.FontSizeBase = std::max(style.FontSizeBase - 2.0f, 10.0f);
+    }
+    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_0)) {
+      style.FontSizeBase = 16.0f;
+    }
+
     imgui_ui_.begin_frame();
     Logger::get_imgui_sink().draw("Console");
-    ImGuiConsoleUI::draw("Console");
     renderer_->on_imgui();
     imgui_ui_.end_frame();
 

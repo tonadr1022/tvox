@@ -1,13 +1,15 @@
 #include "Logger.hpp"
 #include "spdlog/sinks/stdout_color_sinks.h"
 
+#include <algorithm>
 #include <imgui.h>
+#include <string_view>
+#include <vector>
 
 namespace {
 
 using ImGuiSpdlogSink_mt = ImGuiSpdlogSink<std::mutex>;
 
-namespace {
 ImVec4 get_level_color(spdlog::level::level_enum level) {
   switch (level) {
   case spdlog::level::trace:
@@ -28,65 +30,137 @@ ImVec4 get_level_color(spdlog::level::level_enum level) {
 }
 } // namespace
 
-} // namespace
-
 void Logger::init() {
   imgui_sink = std::make_shared<ImGuiSpdlogSink_mt>();
   auto stdout_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
   logger = make_scoped<spdlog::logger>("engine", spdlog::sinks_init_list{imgui_sink, stdout_sink});
+  logger->set_level(spdlog::level::debug);
+  logger->flush_on(spdlog::level::err);
+}
+
+template <typename Mutex>
+void ImGuiSpdlogSink<Mutex>::LogEntry::draw() const {
+  if (message.empty()) {
+    ImGui::TextUnformatted(" ");
+    return;
+  }
+
+  const char* begin = message.data();
+  const char* end = begin + message.size();
+  if (color_start == color_end) {
+    ImGui::TextUnformatted(begin, end);
+    return;
+  }
+
+  const char* color_begin = begin + color_start;
+  const char* color_end_text = begin + color_end;
+  if (begin < color_begin) {
+    ImGui::TextUnformatted(begin, color_begin);
+    ImGui::SameLine(0.0f, 0.0f);
+  }
+  ImGui::PushStyleColor(ImGuiCol_Text, get_level_color(level));
+  ImGui::TextUnformatted(color_begin, color_end_text);
+  ImGui::PopStyleColor();
+  if (color_end_text < end) {
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::TextUnformatted(color_end_text, end);
+  }
 }
 
 template <typename Mutex>
 void ImGuiSpdlogSink<Mutex>::draw(const char* title, bool* open) {
-  ImGui::SetNextWindowSize(ImVec2(600, 400), ImGuiCond_FirstUseEver);
-  ImGui::Begin(title, open);
+  const ImGuiViewport* viewport = ImGui::GetMainViewport();
+  const float height = std::min(200.0f, viewport->WorkSize.y);
+  ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y),
+                          ImGuiCond_FirstUseEver, ImVec2(0.0f, 1.0f));
+  ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x, height), ImGuiCond_FirstUseEver);
+
+  if (!ImGui::Begin(title, open)) {
+    ImGui::End();
+    return;
+  }
+  const bool clear = ImGui::Button("Clear");
+  ImGui::SameLine();
+  const bool copy = ImGui::Button("Copy");
+  ImGui::SameLine();
+  ImGui::Checkbox("Auto-scroll", &auto_scroll_);
+  ImGui::SameLine();
+  filter_.Draw("Filter (-exclude, include)", 180.0f);
   ImGui::Separator();
-  ImGui::BeginChild("ConsoleLog", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar);
 
-  std::scoped_lock<Mutex> lock(spdlog::sinks::base_sink<Mutex>::mutex_);
-  for (const auto& entry : log_entries_) {
-    const char* begin = entry.message.data();
-    const char* end = begin + entry.message.size();
+  std::string clipboard;
+  const bool visible = ImGui::BeginChild("ConsoleLog", ImVec2(0, 0), ImGuiChildFlags_Borders,
+                                         ImGuiWindowFlags_HorizontalScrollbar);
+  if (visible || clear || copy) {
+    std::scoped_lock<Mutex> lock(this->mutex_);
+    if (clear) {
+      log_entries_.clear();
+    }
 
-    if (entry.color_start < entry.color_end && entry.color_end <= entry.message.size()) {
-      const char* color_begin = begin + entry.color_start;
-      const char* color_end = begin + entry.color_end;
+    std::vector<const LogEntry*> filtered;
+    filtered.reserve(log_entries_.size());
+    for (const auto& entry : log_entries_) {
+      if (filter_.PassFilter(entry.message.data(), entry.message.data() + entry.message.size())) {
+        filtered.push_back(&entry);
+        if (copy) {
+          clipboard += entry.message;
+          clipboard += '\n';
+        }
+      }
+    }
 
-      // 1. Prefix (e.g., timestamp)
-      if (begin < color_begin) {
-        ImGui::TextUnformatted(begin, color_begin);
-        ImGui::SameLine(0.0f, 0.0f);
+    if (visible) {
+      const bool follow = auto_scroll_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY();
+      ImGuiListClipper clipper;
+      clipper.Begin(static_cast<int>(filtered.size()), ImGui::GetTextLineHeightWithSpacing());
+      if (follow && !filtered.empty()) {
+        clipper.IncludeItemByIndex(static_cast<int>(filtered.size() - 1));
+      }
+      while (clipper.Step()) {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+          filtered[i]->draw();
+        }
       }
 
-      // 2. Colored [level] badge
-      ImGui::PushStyleColor(ImGuiCol_Text, get_level_color(entry.level));
-      ImGui::TextUnformatted(color_begin, color_end);
-      ImGui::PopStyleColor();
-
-      // 3. Message body
-      if (color_end < end) {
-        ImGui::SameLine(0.0f, 0.0f);
-        ImGui::TextUnformatted(color_end, end);
+      if (follow && !filtered.empty()) {
+        ImGui::SetScrollHereY(1.0f);
       }
-    } else {
-      ImGui::TextUnformatted(begin, end);
     }
   }
-
   ImGui::EndChild();
   ImGui::End();
+  if (copy && !clipboard.empty()) {
+    ImGui::SetClipboardText(clipboard.c_str());
+  }
 }
 
 template <typename Mutex>
 void ImGuiSpdlogSink<Mutex>::sink_it_(const spdlog::details::log_msg& msg) {
   spdlog::memory_buf_t formatted;
-  spdlog::sinks::base_sink<Mutex>::formatter_->format(msg, formatted);
-  log_entries_.push_back({
-      msg.level,
-      fmt::to_string(formatted),
-      msg.color_range_start,
-      msg.color_range_end,
-  });
+  msg.color_range_start = msg.color_range_end = 0;
+  this->formatter_->format(msg, formatted);
+  const std::string_view text{formatted.data(), formatted.size()};
+  size_t start = 0;
+  do {
+    const auto newline = text.find('\n', start);
+    auto line = text.substr(start, newline == text.npos ? text.npos : newline - start);
+    if (line.ends_with('\r')) {
+      line.remove_suffix(1);
+    }
+    const auto color_offset = [&](size_t offset) {
+      return std::clamp(offset, start, start + line.size()) - start;
+    };
+    const auto color_start = color_offset(msg.color_range_start);
+    const auto color_end = std::max(color_start, color_offset(msg.color_range_end));
+    if (log_entries_.size() == max_log_lines) {
+      log_entries_.pop_front();
+    }
+    log_entries_.push_back({msg.level, std::string{line}, color_start, color_end});
+    if (newline == text.npos) {
+      break;
+    }
+    start = newline + 1;
+  } while (start < text.size());
 }
 
 template <typename Mutex>

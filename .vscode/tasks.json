@@ -5,9 +5,17 @@
       "label": "Build and run scene",
       "type": "process",
       "command": "${workspaceFolder}/build_run.sh",
-      "args": ["--project", "${workspaceFolder}/resources", "--scene", "scene.toml"],
+      "args": [
+        "--project",
+        "${workspaceFolder}/resources",
+        "--scene",
+        "scene.toml"
+      ],
       "options": {
-        "cwd": "${workspaceFolder}"
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "TVOX_BUILD_CONFIG": "Release"
+        }
       },
       "presentation": {
         "reveal": "always"

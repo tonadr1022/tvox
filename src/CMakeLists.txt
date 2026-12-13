@@ -6,7 +6,6 @@ add_executable(
   core/FileIo.cpp
   core/Logger.cpp
   platform/Window.cpp
-  ImGuiConsoleUI.cpp
   graphics/Renderer.cpp
   graphics/RendererModel.cpp
   graphics/TextureHeap.cpp
