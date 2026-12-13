@@ -106,8 +106,6 @@ Renderer::Renderer(const InitInfo& info)
 
   create_graphics_pipelines();
 
-  imgui_ui_.init(info.window);
-
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
   // TODO: maybe something other than 16 samplers...
@@ -126,7 +124,6 @@ Renderer::~Renderer() {
   gpu::wait_idle(device_);
   delete_queue_.drain();
 
-  imgui_ui_.shutdown();
   for (auto& frame : frames_) {
     gpu::destroy_command_pool(frame.pool);
     gpu::destroy_gpu_heap(frame.scratch);
@@ -249,7 +246,7 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
 
 bool Renderer::render_frame(const CameraInfo& camera) {
   auto& frame = frames_[frame_index_];
-  double gpu_frame_time_ms = 0;
+  stats_.last_frame_time_ms = 0;
   // Wait before resetting the pool or overwriting scratch data the GPU may still be reading.
   if (frame.completion.value) {
     gpu::wait_timeline(frame.completion);
@@ -260,8 +257,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       constexpr double ns_per_ms = 1'000'000.0;
       // Unsupported queues leave both destinations at their initial values.
       if (begin != 0 || end != 0) {
-        gpu_frame_time_ms = static_cast<double>(end - begin) *
-                            gpu::get_device_caps(device_).timestamp_period_ns / ns_per_ms;
+        stats_.last_frame_time_ms = static_cast<double>(end - begin) *
+                                    gpu::get_device_caps(device_).timestamp_period_ns / ns_per_ms;
       }
       memset(&frame.timestamps, 0, sizeof(frame.timestamps));
     }
@@ -290,23 +287,6 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       return true;
     }
   }
-
-  imgui_ui_.begin_frame();
-  ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
-  if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::Text("%s  %u x %u", "Task / mesh", extent_.x, extent_.y);
-    size_t mesh_instances{};
-    size_t meshlet_candidates{};
-    for (const auto& model : resident_models_) {
-      mesh_instances += model->mesh_instance_count;
-      meshlet_candidates += model->data.candidate_count;
-    }
-    ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
-    ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
-    ImGui::Text("GPU frame %.2f ms", gpu_frame_time_ms);
-  }
-  ImGui::End();
-  imgui_ui_.end_frame();
 
   auto projection = glm::perspectiveRH_ZO(
       glm::radians(70.f), static_cast<float>(extent_.x) / static_cast<float>(extent_.y), 0.1f,
@@ -348,6 +328,23 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   gpu::end_render_pass(commands);
   present(commands, frame);
   return true;
+}
+
+void Renderer::on_imgui() {
+  ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::Text("%s  %u x %u", "Task / mesh", extent_.x, extent_.y);
+    size_t mesh_instances{};
+    size_t meshlet_candidates{};
+    for (const auto& model : resident_models_) {
+      mesh_instances += model->mesh_instance_count;
+      meshlet_candidates += model->data.candidate_count;
+    }
+    ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
+    ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
+    ImGui::Text("GPU frame %.2f ms", stats_.last_frame_time_ms);
+  }
+  ImGui::End();
 }
 
 void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {

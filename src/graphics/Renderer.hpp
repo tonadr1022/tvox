@@ -42,18 +42,7 @@ public:
   std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);
   // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
-
-  void process_imgui_event(const SDL_Event& event) {
-    imgui_ui_.process_event(event);
-  }
-
-  bool imgui_wants_mouse() const {
-    return imgui_ui_.wants_mouse();
-  }
-
-  bool imgui_wants_keyboard() const {
-    return imgui_ui_.wants_keyboard();
-  }
+  void on_imgui();
 
 private:
   struct Frame {
@@ -87,7 +76,6 @@ private:
   void present(gpu::CommandBuffer* commands, Frame& frame);
 
   gpu::Device* device_{};
-  ImGuiUI imgui_ui_;
   std::array<Frame, 2> frames_{};
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
@@ -101,6 +89,10 @@ private:
   gpu::uint32x2 extent_{};
   gpu::RenderView* color_{};
   gpu::RenderView* depth_{};
+
+  struct Stats {
+    double last_frame_time_ms;
+  } stats_;
 
   enum class Pipeline : size_t { Forward, PostProcess, ImGui, Count };
 

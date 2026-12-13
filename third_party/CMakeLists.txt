@@ -1,9 +1,7 @@
 add_subdirectory(SDL)
 add_subdirectory(glm)
 add_subdirectory(meshoptimizer EXCLUDE_FROM_ALL)
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tomlplusplus/CMakeLists.txt")
-  message(FATAL_ERROR "Initialize toml++ with git submodule update --init third_party/tomlplusplus")
-endif()
+add_subdirectory(spdlog EXCLUDE_FROM_ALL)
 add_subdirectory(tomlplusplus EXCLUDE_FROM_ALL)
 
 add_library(imgui STATIC
@@ -19,9 +17,6 @@ target_link_libraries(imgui PUBLIC SDL3::SDL3)
 add_library(cgltf INTERFACE)
 target_include_directories(cgltf INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cgltf)
 
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/NoGraphicsAPI/CMakeLists.txt")
-  message(FATAL_ERROR "Initialize NoGraphicsAPI with git submodule update --init third_party/NoGraphicsAPI")
-endif()
 add_subdirectory(NoGraphicsAPI EXCLUDE_FROM_ALL)
 
 # Apply sebbbi/NoGraphicsAPI#23 only to the build-tree shader include.

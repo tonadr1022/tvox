@@ -1,5 +1,6 @@
 #include "App.hpp"
 
+#include "ImGuiConsoleUI.hpp"
 #include "SDL3/SDL_error.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_init.h"
@@ -24,7 +25,10 @@
 App::App() {
   FATAL_IF(!SDL_Init(SDL_INIT_VIDEO), "SDL_Init failed: {}", SDL_GetError());
 
+  Logger::init();
   window_.init();
+
+  imgui_ui_.init(window_.get_window());
 
   view_ = SDL_Metal_CreateView(window_.get_window());
   FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
@@ -55,7 +59,7 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
-      renderer_->process_imgui_event(event);
+      imgui_ui_.process_event(event);
       switch (event.type) {
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
       case SDL_EVENT_QUIT: {
@@ -63,7 +67,7 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
         continue;
       }
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (event.button.button == SDL_BUTTON_RIGHT && !renderer_->imgui_wants_mouse()) {
+        if (event.button.button == SDL_BUTTON_RIGHT && !imgui_ui_.wants_mouse()) {
           mouse_look = true;
           SDL_SetWindowRelativeMouseMode(window_.get_window(), true);
         }
@@ -96,22 +100,33 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
                             std::sin(yaw_radians) * std::cos(pitch_radians)};
     const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3{0, 1, 0}));
     glm::vec3 offset{};
-    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_W]) {
+    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_W]) {
       offset += forward;
     }
-    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_S]) {
+    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_S]) {
       offset -= forward;
     }
-    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_A]) {
+    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_A]) {
       offset -= right;
     }
-    if (!renderer_->imgui_wants_keyboard() && keys[SDL_SCANCODE_D]) {
+    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_D]) {
       offset += right;
     }
 
     if (glm::length(offset) > 0.f) {
       position += glm::normalize(offset) * (5.f * delta_time);
     }
+
+    if ((SDL_GetWindowFlags(window_.get_window()) & SDL_WINDOW_MINIMIZED) != 0) {
+      SDL_Delay(10);
+      continue;
+    }
+
+    imgui_ui_.begin_frame();
+    Logger::get_imgui_sink().draw("Console");
+    ImGuiConsoleUI::draw("Console");
+    renderer_->on_imgui();
+    imgui_ui_.end_frame();
 
     if (renderer_->render_frame({.position = position, .forward = forward})) {
       ++rendered_frames;
@@ -125,6 +140,8 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
 
 App::~App() {
   renderer_.reset();
+
+  imgui_ui_.shutdown();
 
   gpu::destroy_device(device_);
 

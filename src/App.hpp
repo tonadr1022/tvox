@@ -22,5 +22,6 @@ private:
   // TODO: cross platform ts
   SDL_MetalView view_;
   Window window_;
+  gfx::ImGuiUI imgui_ui_;
   scoped_ptr<gfx::Renderer> renderer_;
 };

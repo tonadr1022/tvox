@@ -71,6 +71,7 @@ std::expected<Options, std::string> parse_args(int argc, const char* const* argv
   options.frame_limit = frame_limit;
   return options;
 }
+
 } // namespace
 
 int main(int argc, char* argv[]) try {
