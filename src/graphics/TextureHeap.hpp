@@ -52,8 +52,9 @@ private:
 
 class TextureStore {
 public:
-  std::expected<void, std::string> init(gpu::Device* device, gpu::TimelineSemaphore* frame_timeline,
-                                        uint32 initial_sampled_capacity, uint32 retire_capacity);
+  std::expected<void, std::string> init(gpu::Device* device, gpu::DeleteQueue* retired,
+                                        gpu::TimelineSemaphore* frame_timeline,
+                                        uint32 initial_sampled_capacity);
   // The device must be idle and all live Texture owners released.
   void shutdown() noexcept;
 
@@ -63,7 +64,6 @@ public:
   void bind_sampled_heap(gpu::CommandBuffer* commands) const;
   // Transfers ownership of the optional view as well as the texture.
   void retire(Texture&& texture, uint64 last_use, gpu::RenderView* view = nullptr) noexcept;
-  void collect_retired() noexcept;
 
 private:
   friend class Texture;
@@ -77,8 +77,8 @@ private:
   std::vector<bool> occupied_;
   std::vector<uint32> free_slots_;
   std::list<Texture::Page> pages_;
-  std::optional<gpu::DeleteQueue> retired_;
   Texture fallback_;
+  gpu::DeleteQueue* retired_{};
 };
 
 enum class MipGeneration { None, FullChain };

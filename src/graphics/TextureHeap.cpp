@@ -116,19 +116,15 @@ std::optional<uint32> Texture::sampled_index() const {
   return binding_;
 }
 
-std::expected<void, std::string> TextureStore::init(gpu::Device* device,
+std::expected<void, std::string> TextureStore::init(gpu::Device* device, gpu::DeleteQueue* retired,
                                                     gpu::TimelineSemaphore* frame_timeline,
-                                                    uint32 initial_sampled_capacity,
-                                                    uint32 retire_capacity) {
-  if (!initial_sampled_capacity || !retire_capacity) {
-    return std::unexpected("Texture store capacities must be positive");
-  }
+                                                    uint32 initial_sampled_capacity) {
   device_ = device;
   frame_timeline_ = frame_timeline;
+  retired_ = retired;
   if (auto result = reserve_sampled_slots(initial_sampled_capacity, 0); !result) {
     return result;
   }
-  retired_.emplace(frame_timeline, retire_capacity);
 
   const gpu::TextureDesc desc{.usage = upload_usage};
   auto image = place(desc);
@@ -148,10 +144,6 @@ std::expected<void, std::string> TextureStore::init(gpu::Device* device,
 }
 
 void TextureStore::shutdown() noexcept {
-  if (retired_) {
-    retired_->drain();
-    retired_.reset();
-  }
   gpu::destroy_texture_descriptor_heap(std::exchange(descriptors_, nullptr));
   fallback_ = {};
   ASSERT(pages_.empty());
@@ -163,13 +155,14 @@ void TextureStore::shutdown() noexcept {
 
 std::expected<void, std::string> TextureStore::reserve_sampled_slots(uint32 additional,
                                                                      uint64 last_frame) {
-  collect_retired();
+  ASSERT(retired_);
+  retired_->tick();
   if (free_slots_.size() >= additional) {
     return {};
   }
   if (last_frame) {
     gpu::wait_timeline({.semaphore = frame_timeline_, .value = last_frame});
-    collect_retired();
+    retired_->tick();
     if (free_slots_.size() >= additional) {
       return {};
     }
@@ -270,12 +263,6 @@ void TextureStore::retire(Texture&& texture, uint64 last_use, gpu::RenderView* v
   });
   texture.placement_ = {};
   texture.binding_ = Texture::no_binding;
-}
-
-void TextureStore::collect_retired() noexcept {
-  if (retired_) {
-    retired_->tick();
-  }
 }
 
 void TextureStore::release(Texture::Page* page, gpu::PlacedTexture placement,

@@ -1,4 +1,5 @@
 #pragma once
+#include "NoGraphicsAPI/types.h"
 #include "StaticModel.hpp"
 #include "TextureHeap.hpp"
 #include "debug/ImGuiUI.hpp"
@@ -6,6 +7,7 @@
 #include <SDL3/SDL_metal.h>
 #include <array>
 #include <glm/mat4x4.hpp>
+#include <optional>
 
 namespace gfx {
 struct ImportedModel;
@@ -47,6 +49,8 @@ private:
     gpu::CommandPool* pool{};
     gpu::GpuHeap scratch{};
     gpu::TimelinePoint completion{};
+
+    uint64 timestamps[2]{};
   };
 
   struct DrawItem {
@@ -77,6 +81,7 @@ private:
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
   TextureStore textures_;
+  std::optional<gpu::DeleteQueue> retired_;
   ResidentModel resident_model_;
   Texture imgui_font_atlas_;
   Texture scene_color_;

@@ -88,31 +88,37 @@ std::expected<void, std::string> Renderer::init(const InitInfo& info) {
 #ifndef __APPLE__
   FATAL("TODO support linux windows when adding vulkan support");
 #endif
+
   view_ = SDL_Metal_CreateView(info.window);
   FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
-  const auto device_init =
+
+  const auto device_init_result =
       gpu::create_device({.window = SDL_Metal_GetLayer(view_), .swapchain_format = display_format});
-  device_ = device_init.device;
+  device_ = device_init_result.device;
   FATAL_IF(!device_, "NoGraphicsAPI device creation failed ({})",
-           static_cast<int>(device_init.error));
+           static_cast<int>(device_init_result.error));
+  FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
+           "NoGraphicsAPI device does not support timestamps");
+
   latest_timeline_pt_.semaphore = gpu::create_timeline_semaphore(device_);
   FATAL_IF(!latest_timeline_pt_.semaphore, "Cannot create frame timeline");
+
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024));
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
+
+  retired_.emplace(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size()));
   use_mesh_shaders_ = info.enable_mesh_shaders;
   create_graphics_pipelines();
   imgui_ui_.init(info.window);
-  FATAL_IF(!textures_.init(device_, latest_timeline_pt_.semaphore, 512,
-                           2 * static_cast<uint32>(frames_.size())),
+
+  FATAL_IF(!textures_.init(device_, &retired_.value(), latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
   // TODO: maybe something other than 16 samplers...
   samplers_ = gpu::create_sampler_descriptor_heap(device_, 16);
-  if (!samplers_) {
-    return std::unexpected("Cannot allocate renderer sampler heap");
-  }
+  FATAL_IF(!samplers_, "Cannot allocate renderer sampler heap");
   gpu::write_sampler_descriptor(samplers_, 0);
   gpu::write_sampler_descriptor(
       samplers_, 1,
@@ -199,17 +205,36 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
 
 bool Renderer::render_frame(const CameraInfo& camera) {
   auto& frame = frames_[frame_index_];
+  double gpu_frame_time_ms = 0;
   // Wait before resetting the pool or overwriting scratch data the GPU may still be reading.
   if (frame.completion.value) {
     gpu::wait_timeline(frame.completion);
+    { // read timestamps back
+      gpu::read_timestamps(frame.pool);
+      const auto begin = frame.timestamps[0];
+      const auto end = frame.timestamps[1];
+      constexpr double ns_per_ms = 1'000'000.0;
+      // Unsupported queues leave both destinations at their initial values.
+      if (begin != 0 || end != 0) {
+        gpu_frame_time_ms = static_cast<double>(end - begin) *
+                            gpu::get_device_caps(device_).timestamp_period_ns / ns_per_ms;
+      }
+      memset(&frame.timestamps, 0, sizeof(frame.timestamps));
+    }
+
+    frame.completion = {};
   }
-  textures_.collect_retired();
+
+  retired_->tick();
   gpu::reset_command_pool(frame.pool);
   gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
   auto* commands = gpu::begin_commands(frame.pool);
   const auto drawable = gpu::acquire(commands);
   if (!drawable.render_view) {
     return false;
+  }
+  if (gpu::get_device_caps(device_).timestamp_period_ns > 0.0) {
+    gpu::write_timestamp(commands, &frame.timestamps[0]);
   }
   if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y) {
     if (auto result = resize_render_target_textures(commands, drawable.extent); !result) {
@@ -229,6 +254,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     ImGui::Text("%zu instances, %u meshlet candidates", resident_model_.draws.size(),
                 resident_model_.data.candidate_count);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
+    ImGui::Text("GPU frame %.2f ms", gpu_frame_time_ms);
     draw_metal_hud_toggle(view_);
   }
   ImGui::End();
@@ -277,6 +303,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 }
 
 void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {
+  gpu::write_timestamp(commands, &frame.timestamps[1]);
   gpu::end_commands(commands);
   ++latest_timeline_pt_.value;
   gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_timeline_pt_});
@@ -293,6 +320,10 @@ void Renderer::shutdown() {
     return;
   }
   gpu::wait_idle(device_);
+  if (retired_) {
+    retired_->drain();
+    retired_.reset();
+  }
   imgui_ui_.shutdown();
   for (auto& frame : frames_) {
     gpu::destroy_command_pool(frame.pool);
