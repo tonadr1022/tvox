@@ -58,6 +58,7 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
   float pitch = -8.f;
   bool mouse_look{};
   auto previous_frame = std::chrono::steady_clock::now();
+  uint8_t mouse_look_button{};
 
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
     SDL_Event event{};
@@ -70,13 +71,17 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
         continue;
       }
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (event.button.button == SDL_BUTTON_RIGHT && !imgui_ui_.wants_mouse()) {
+        if (!imgui_ui_.wants_mouse() &&
+            (event.button.button == SDL_BUTTON_RIGHT ||
+             (event.button.button == SDL_BUTTON_LEFT && (SDL_GetModState() & SDL_KMOD_CTRL)))) {
           mouse_look = true;
+          mouse_look_button = event.button.button;
           SDL_SetWindowRelativeMouseMode(window_.get_window(), true);
         }
         break;
+
       case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (event.button.button == SDL_BUTTON_RIGHT) {
+        if (mouse_look && event.button.button == mouse_look_button) {
           mouse_look = false;
           SDL_SetWindowRelativeMouseMode(window_.get_window(), false);
         }
