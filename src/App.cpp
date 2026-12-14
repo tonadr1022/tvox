@@ -21,7 +21,7 @@
 #include <glm/trigonometric.hpp>
 #include <optional>
 
-App::App() {
+App::App(const std::filesystem::path& shader_root) {
 #ifdef __APPLE__
   SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
 #endif
@@ -42,8 +42,8 @@ App::App() {
            static_cast<int>(device_init_result.error));
   device_ = device_init_result.device;
 
-  renderer_ = make_scoped<gfx::Renderer>(
-      gfx::Renderer::InitInfo{.window = window_.get_window(), .device = device_});
+  renderer_ = make_scoped<gfx::Renderer>(gfx::Renderer::InitInfo{
+      .window = window_.get_window(), .device = device_, .shader_root = shader_root});
 }
 
 std::expected<void, std::string> App::load_scene(std::span<const scene::Instance> instances) {

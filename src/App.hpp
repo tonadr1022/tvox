@@ -6,12 +6,13 @@
 #include "scene/Scene.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 
 class App {
 public:
-  App();
+  explicit App(const std::filesystem::path& shader_root);
   ~App();
   [[nodiscard]]
   std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);

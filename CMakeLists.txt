@@ -17,6 +17,12 @@ add_project_warnings(project_warnings)
 add_subdirectory(third_party)
 add_subdirectory(src)
 
+add_custom_target(tvox_shaders
+  COMMAND "${PROJECT_SOURCE_DIR}/scripts/compile-shaders.sh"
+  USES_TERMINAL
+  VERBATIM
+)
+
 # clangd and the command-line tools share the last configured compilation database.
 if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles" AND CMAKE_EXPORT_COMPILE_COMMANDS)
   file(MAKE_DIRECTORY "${PROJECT_SOURCE_DIR}/build")

@@ -1,7 +1,6 @@
 {
   "slang": {
     "additionalSearchPaths": [
-      "build/active/third_party/shader_include",
       "third_party/NoGraphicsAPI/include",
       "third_party/NoGraphicsAPI/utility/include"
     ]

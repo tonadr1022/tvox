@@ -1,0 +1,31 @@
+[project]
+name = "tvox-tools"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["tomli-w>=1.2,<2"]
+
+[project.scripts]
+tvox-shaders = "tvox_tools.shaders:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.15,<1", "ty>=0.0.24,<1"]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "tools"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["third_party"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/tools"]
+
+[tool.ty.src]
+include = ["tools", "tests/tools"]

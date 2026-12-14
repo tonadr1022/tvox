@@ -21,6 +21,7 @@ struct Options {
   std::filesystem::path project_path;
   std::filesystem::path scene_path;
   std::filesystem::path model_path;
+  std::filesystem::path shader_package;
 };
 
 std::expected<Options, std::string> parse_args(int argc, const char* const* argv) {
@@ -31,10 +32,11 @@ std::expected<Options, std::string> parse_args(int argc, const char* const* argv
     constexpr std::string_view option{"--frames"};
     std::string_view value;
 
-    if (arg == "--project" || arg == "--scene" || arg == "--model") {
+    if (arg == "--project" || arg == "--scene" || arg == "--model" || arg == "--shader-package") {
       auto& path = arg == "--project" ? options.project_path
                    : arg == "--scene" ? options.scene_path
-                                      : options.model_path;
+                   : arg == "--model" ? options.model_path
+                                      : options.shader_package;
       ++i;
       if (i == argc || !path.empty() || !*argv[i] || std::string_view(argv[i]).starts_with("--")) {
         return std::unexpected{std::string{arg} + " requires one path"};
@@ -52,7 +54,8 @@ std::expected<Options, std::string> parse_args(int argc, const char* const* argv
       value = arg.substr(option.size() + 1);
     } else {
       return std::unexpected{
-          "usage: tvox [--project directory] [--scene path | --model path] [--frames count]"};
+          "usage: tvox [--project directory] [--scene path | --model path] [--frames count] "
+          "[--shader-package directory]"};
     }
 
     uint64_t frames{};
@@ -90,8 +93,9 @@ int main(int argc, char* argv[]) try {
     const auto project_root = args->project_path.empty()
                                   ? core::resource_path("project")
                                   : std::filesystem::absolute(args->project_path);
+    const auto default_scene = args->project_path.empty() ? "scenes/cube.toml" : "scene.toml";
     const auto scene_path =
-        args->scene_path.empty() ? std::filesystem::path{"scene.toml"} : args->scene_path;
+        args->scene_path.empty() ? std::filesystem::path{default_scene} : args->scene_path;
     auto loaded_scene = scene::load_scene(project_root, scene_path);
     if (!loaded_scene) {
       std::cerr << loaded_scene.error() << '\n';
@@ -100,7 +104,9 @@ int main(int argc, char* argv[]) try {
     instances = std::move(*loaded_scene);
   }
 
-  App app;
+  const auto shader_root =
+      args->shader_package.empty() ? core::resource_path("shaders") : args->shader_package;
+  App app{shader_root};
   if (auto result = app.load_scene(instances); !result) {
     std::cerr << result.error() << '\n';
     return 1;

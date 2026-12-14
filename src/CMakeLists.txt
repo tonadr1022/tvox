@@ -1,4 +1,3 @@
-include(Shaders.cmake)
 add_executable(
   tvox
   main.cpp
@@ -8,6 +7,7 @@ add_executable(
   platform/Window.cpp
   graphics/Renderer.cpp
   graphics/RendererModel.cpp
+  graphics/ShaderPackage.cpp
   graphics/TextureHeap.cpp
   graphics/debug/ImGuiUI.cpp
   graphics/debug/ImGuiRenderer.cpp
@@ -28,7 +28,7 @@ target_link_libraries(
 
 target_include_directories(
   tvox
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${shader_dir}
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
           ${PROJECT_SOURCE_DIR}/third_party/vendored
           ${PROJECT_SOURCE_DIR}/resources/shaders/passes)
 

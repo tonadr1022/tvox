@@ -1,13 +1,12 @@
 #include "Renderer.hpp"
-#include "Artifacts.hpp"
 #include "ModelLoad.hpp"
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "NoGraphicsAPI/types.h"
 #include "NoGraphicsAPIUtility/bump_allocator.hpp"
 #include "NoGraphicsAPIUtility/delete_queue.hpp"
 #include "NoGraphicsAPIUtility/upload_queue.hpp"
+#include "ShaderPackage.hpp"
 #include "core/Assert.hpp"
-#include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
 #include "glm/trigonometric.hpp"
@@ -29,63 +28,45 @@ namespace {
 constexpr auto scene_format = gpu::Format::rgba32_float;
 constexpr auto depth_format = gpu::Format::d32_float;
 constexpr auto display_format = gpu::Format::bgra8_unorm;
-
-struct StageCode {
-  std::vector<std::byte> bytes;
-  gpu::ShaderStage stage;
-  explicit StageCode(shaders::Artifact artifact, uint32 threads = 1) {
-    auto code = core::read_binary_file(core::resource_path(artifact.path));
-    FATAL_IF(!code, "{}", code.error());
-    bytes = std::move(*code);
-    stage = {.code = {bytes.data(), bytes.size()},
-             .entry_point = artifact.entry,
-             .threadgroup_size = {threads, 1, 1}};
-  }
-};
 } // namespace
 
-void Renderer::create_graphics_pipelines() {
+void Renderer::create_graphics_pipelines(const std::filesystem::path& shader_root) {
+  const ShaderPackage package{shader_root};
+  const auto task = package.load("meshlet:task_main", "amplification", MESHLET_TASK_GROUP_SIZE);
+  const auto mesh = package.load("meshlet:mesh_main", "mesh", MESHLET_TASK_GROUP_SIZE);
+  const auto mesh_fragment = package.load("meshlet:fs_main", "fragment");
+  const auto post_vertex = package.load("post_process:vs_main", "vertex");
+  const auto post_fragment = package.load("post_process:fs_main", "fragment");
+  const auto imgui_vertex = package.load("imgui:vs_main", "vertex");
+  const auto imgui_fragment = package.load("imgui:fs_main", "fragment");
+
   using enum gpu::BlendFactor;
 
-#define CREATE_MESH_PIPELINE(name, ...)                                                            \
-  do {                                                                                             \
-    auto& pipe = pipelines_[static_cast<uint32>(Pipeline::name)];                                  \
-    pipe = gpu::create_mesh_pso(device_, __VA_ARGS__);                                             \
-    FATAL_IF(!pipe, "Failed to create mesh pipeline {}", #name);                                   \
-    LINFO("Created mesh pipeline {}", #name);                                                      \
-  } while (0)
+  const auto install = [this](Pipeline id, const char* name, const char* kind, gpu::PSO* pipeline) {
+    FATAL_IF(!pipeline, "Failed to create {} pipeline {}", kind, name);
+    pipelines_[static_cast<size_t>(id)] = pipeline;
+    LINFO("Created {} pipeline {}", kind, name);
+  };
 
-#define CREATE_GRAPHCIS_PIPELINE(name, ...)                                                        \
-  do {                                                                                             \
-    auto& pipe = pipelines_[static_cast<uint32>(Pipeline::name)];                                  \
-    pipe = gpu::create_graphics_pso(device_, __VA_ARGS__);                                         \
-    FATAL_IF(!pipe, "Failed to create graphics pipeline {}", #name);                               \
-    LINFO("Created graphics pipeline {}", #name);                                                  \
-  } while (0)
-
-  CREATE_MESH_PIPELINE(
-      Forward, {
-                   .task = StageCode(shaders::meshlet_amplification, MESHLET_TASK_GROUP_SIZE).stage,
-                   .mesh = StageCode(shaders::meshlet_mesh, MESHLET_TASK_GROUP_SIZE).stage,
-                   .fragment = StageCode(shaders::meshlet_fragment).stage,
-                   .color_targets = {{.format = scene_format}},
-                   .depth_format = depth_format,
-               });
-
-  CREATE_GRAPHCIS_PIPELINE(PostProcess,
-                           {.vertex = StageCode(shaders::post_process_vertex).stage,
-                            .fragment = StageCode(shaders::post_process_fragment).stage,
-                            .color_targets = {{.format = display_format}}});
-  CREATE_GRAPHCIS_PIPELINE(
-      ImGui, {.vertex = StageCode(shaders::imgui_vertex).stage,
-              .fragment = StageCode(shaders::imgui_fragment).stage,
-              .color_targets = {{.format = display_format,
-                                 .blend = {.enabled = true,
-                                           .color = {source_alpha, one_minus_source_alpha},
-                                           .alpha = {one, one_minus_source_alpha}}}}});
-
-#undef CREATE_GRAPHCIS_PIPELINE
-#undef CREATE_MESH_PIPELINE
+  install(Pipeline::Forward, "Forward", "mesh",
+          gpu::create_mesh_pso(device_, {.task = task.stage(),
+                                         .mesh = mesh.stage(),
+                                         .fragment = mesh_fragment.stage(),
+                                         .color_targets = {{.format = scene_format}},
+                                         .depth_format = depth_format}));
+  install(Pipeline::PostProcess, "PostProcess", "graphics",
+          gpu::create_graphics_pso(device_, {.vertex = post_vertex.stage(),
+                                             .fragment = post_fragment.stage(),
+                                             .color_targets = {{.format = display_format}}}));
+  install(
+      Pipeline::ImGui, "ImGui", "graphics",
+      gpu::create_graphics_pso(
+          device_, {.vertex = imgui_vertex.stage(),
+                    .fragment = imgui_fragment.stage(),
+                    .color_targets = {{.format = display_format,
+                                       .blend = {.enabled = true,
+                                                 .color = {source_alpha, one_minus_source_alpha},
+                                                 .alpha = {one, one_minus_source_alpha}}}}}));
 }
 
 Renderer::Renderer(const InitInfo& info)
@@ -104,7 +85,7 @@ Renderer::Renderer(const InitInfo& info)
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
 
-  create_graphics_pipelines();
+  create_graphics_pipelines(info.shader_root);
 
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");

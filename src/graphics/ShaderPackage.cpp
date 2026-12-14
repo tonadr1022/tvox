@@ -1,0 +1,97 @@
+#include "ShaderPackage.hpp"
+
+#include "core/FileIo.hpp"
+
+#include <filesystem>
+#include <format>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <toml++/toml.hpp>
+#include <utility>
+
+namespace gfx {
+namespace {
+
+std::string required_string(const toml::table& table, std::string_view key) {
+  auto value = table[key].value<std::string>();
+  if (!value || value->empty()) {
+    throw std::runtime_error(std::format("Shader manifest requires a nonempty '{}' field", key));
+  }
+  return std::move(*value);
+}
+
+} // namespace
+
+gpu::ShaderStage ShaderCode::stage() const {
+  return {.code = {bytes.data(), bytes.size()},
+          .entry_point = entry.c_str(),
+          .threadgroup_size = {threads, 1, 1}};
+}
+
+ShaderPackage::ShaderPackage(const std::filesystem::path& root)
+    : root_(std::filesystem::canonical(root)) {
+  const auto manifest_path = root_ / "manifest.toml";
+  const auto manifest = toml::parse_file(manifest_path.string());
+  if (manifest["schema_version"].value<int>() != 1 ||
+      manifest["backend"].value<std::string_view>() != "metal" ||
+      manifest["target"].value<std::string_view>() != "metal") {
+    throw std::runtime_error(
+        std::format("Unsupported Metal shader manifest at {}", manifest_path.string()));
+  }
+
+  const auto* entries = manifest["entries"].as_array();
+  if (!entries) {
+    throw std::runtime_error(std::format("Missing shader entries in {}", manifest_path.string()));
+  }
+  for (const auto& node : *entries) {
+    const auto* table = node.as_table();
+    if (!table) {
+      throw std::runtime_error("Invalid shader manifest entry");
+    }
+    auto id = required_string(*table, "id");
+    auto digest = required_string(*table, "sha256");
+    if (digest.size() != 64 || digest.find_first_not_of("0123456789abcdef") != std::string::npos) {
+      throw std::runtime_error(std::format("Invalid digest for shader '{}'", id));
+    }
+    const auto relative = std::filesystem::path{"blobs"} / (digest + ".metallib");
+    if (required_string(*table, "path") != relative.generic_string()) {
+      throw std::runtime_error(std::format("Invalid blob path for shader '{}'", id));
+    }
+    if (!entries_
+             .try_emplace(id, Entry{.stage = required_string(*table, "stage"),
+                                    .native_entry = required_string(*table, "entry"),
+                                    .path = root_ / relative})
+             .second) {
+      throw std::runtime_error(std::format("Duplicate shader '{}'", id));
+    }
+  }
+}
+
+ShaderCode ShaderPackage::load(std::string_view id, std::string_view expected_stage,
+                               uint32 threads) const {
+  const auto entry = entries_.find(id);
+  if (entry == entries_.end()) {
+    throw std::runtime_error(std::format("Shader '{}' is missing from {}", id, root_.string()));
+  }
+  const auto& metadata = entry->second;
+  if (metadata.stage != expected_stage) {
+    throw std::runtime_error(std::format("Shader '{}' has stage '{}', expected '{}'", id,
+                                         metadata.stage, expected_stage));
+  }
+  if (!std::filesystem::is_regular_file(metadata.path) ||
+      std::filesystem::canonical(metadata.path) != metadata.path) {
+    throw std::runtime_error(
+        std::format("Shader '{}' does not refer to a regular package path", id));
+  }
+  auto bytes = core::read_binary_file(metadata.path);
+  if (!bytes) {
+    throw std::runtime_error(bytes.error());
+  }
+  if (bytes->empty()) {
+    throw std::runtime_error(std::format("Shader '{}' has an empty blob", id));
+  }
+  return {.bytes = std::move(*bytes), .entry = metadata.native_entry, .threads = threads};
+}
+
+} // namespace gfx

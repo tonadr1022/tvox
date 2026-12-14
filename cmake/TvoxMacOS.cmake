@@ -1,4 +1,4 @@
-function(tvox_configure_macos_bundle target project_root project_files shader_outputs)
+function(tvox_configure_macos_bundle target project_root project_files)
   set_target_properties(${target} PROPERTIES
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/src/platform/Info.plist.in"
@@ -14,8 +14,6 @@ function(tvox_configure_macos_bundle target project_root project_files shader_ou
       MACOSX_PACKAGE_LOCATION "Resources/project/${directory}")
     target_sources(${target} PRIVATE "${asset}")
   endforeach()
-  set_source_files_properties(${shader_outputs} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/shaders)
-  target_sources(${target} PRIVATE ${shader_outputs})
 
   get_target_property(sdl_type SDL3::SDL3 TYPE)
   if(sdl_type STREQUAL "SHARED_LIBRARY")

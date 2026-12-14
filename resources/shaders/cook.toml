@@ -1,0 +1,12 @@
+source_root = "resources/shaders/passes"
+include_roots = [
+    "src",
+    "third_party/NoGraphicsAPI/include",
+    "third_party/NoGraphicsAPI/utility/include",
+]
+
+[targets.metal]
+backend = "metal"
+sdk = "macosx"
+deployment_target = "26.0"
+metal_standard = "metal4.0"

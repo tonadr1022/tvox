@@ -1,0 +1,65 @@
+name: Shader pipeline
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tooling:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+      - run: uv run --locked ruff format --check
+      - run: uv run --locked ruff check
+      - run: uv run --locked ty check
+      - run: uv run --locked pytest -q
+
+  metal:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+      - name: Install pinned Slang
+        run: |
+          archive="$RUNNER_TEMP/slang.tar.gz"
+          curl --fail --silent --show-error --location \
+            https://github.com/shader-slang/slang/releases/download/v2026.22.1/slang-2026.22.1-macos-aarch64.tar.gz \
+            --output "$archive"
+          echo "1d5370a07be409b94685ea4bd84b7bd191313a6b1fae8795f451009bc0dc3fd7  $archive" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/slang"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/slang"
+          echo "TVOX_TEST_SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
+          echo "TVOX_SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
+      - name: Ensure the Metal toolchain is installed
+        run: xcrun --sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - run: uv run --locked pytest -q
+      - run: ./scripts/package.sh build/ci/tvox.app
+
+  gpu-smoke:
+    if: github.event_name == 'workflow_dispatch' && vars.TVOX_GPU_RUNNER != ''
+    runs-on: ${{ vars.TVOX_GPU_RUNNER }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+      - run: |
+          set -o pipefail
+          ./build_run.sh --frames 200 | tee smoke.log
+          grep -F 'Presented 200 frames' smoke.log

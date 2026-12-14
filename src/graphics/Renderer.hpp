@@ -8,6 +8,7 @@
 #include <SDL3/SDL_metal.h>
 #include <array>
 #include <expected>
+#include <filesystem>
 #include <glm/mat4x4.hpp>
 #include <memory>
 #include <span>
@@ -25,6 +26,7 @@ public:
   struct InitInfo {
     SDL_Window* window{};
     gpu::Device* device{};
+    std::filesystem::path shader_root;
   };
 
   explicit Renderer(const InitInfo& info);
@@ -73,7 +75,7 @@ private:
                            const ImportedModel& model, std::span<const glm::vec3> positions);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const glm::mat4& view_projection) const;
-  void create_graphics_pipelines();
+  void create_graphics_pipelines(const std::filesystem::path& shader_root);
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
