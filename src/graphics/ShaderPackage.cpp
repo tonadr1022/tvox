@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <toml++/toml.hpp>
 #include <utility>
 
@@ -25,7 +26,7 @@ std::string required_string(const toml::table& table, std::string_view key) {
 } // namespace
 
 #ifdef TVOX_SOURCE_DIR
-std::filesystem::path shader_cache_directory() {
+std::filesystem::path development_shader_cache() {
   const char* output = std::getenv("TVOX_SHADER_OUTPUT");
   return output && *output ? output : TVOX_SOURCE_DIR "/build/shaders";
 }
@@ -37,9 +38,42 @@ gpu::ShaderStage ShaderCode::stage() const {
           .threadgroup_size = {threads, 1, 1}};
 }
 
-ShaderPackage::ShaderPackage(const std::filesystem::path& root)
-    : root_(std::filesystem::canonical(root)) {
-  const auto manifest_path = root_ / "manifest.toml";
+std::expected<ShaderPackage, std::string>
+ShaderPackage::open(const std::filesystem::path& directory) {
+  std::error_code error;
+  // Pin the package before opening the manifest and its blobs through the same directory.
+  auto resolved = std::filesystem::canonical(directory, error);
+  if (error || !std::filesystem::is_regular_file(resolved / "manifest.toml", error)) {
+    return std::unexpected(std::format("No shader package at {}", directory.string()));
+  }
+  try {
+    return ShaderPackage{std::move(resolved)};
+  } catch (const std::runtime_error& exception) {
+    return std::unexpected(exception.what());
+  }
+}
+
+std::expected<ShaderPackage, std::string>
+ShaderPackage::open_for_launch(const std::filesystem::path& override_directory) {
+  if (!override_directory.empty()) {
+    return open(override_directory);
+  }
+  if (const char* directory = std::getenv("TVOX_SHADER_PACKAGE"); directory && *directory) {
+    return open(directory);
+  }
+#ifdef TVOX_SOURCE_DIR
+  auto package = open(development_shader_cache() / "active");
+  if (!package) {
+    package.error() += "\nRun ./scripts/compile-shaders.sh to prepare the development cache.";
+  }
+  return package;
+#else
+  return open(core::resource_path("shaders"));
+#endif
+}
+
+ShaderPackage::ShaderPackage(std::filesystem::path directory) : directory_(std::move(directory)) {
+  const auto manifest_path = directory_ / "manifest.toml";
   const auto manifest = toml::parse_file(manifest_path.string());
   if (manifest["schema_version"].value<int>() != 1 ||
       manifest["backend"].value<std::string_view>() != "metal" ||
@@ -69,7 +103,7 @@ ShaderPackage::ShaderPackage(const std::filesystem::path& root)
     if (!entries_
              .try_emplace(id, Entry{.stage = required_string(*table, "stage"),
                                     .native_entry = required_string(*table, "entry"),
-                                    .path = root_ / relative})
+                                    .path = directory_ / relative})
              .second) {
       throw std::runtime_error(std::format("Duplicate shader '{}'", id));
     }
@@ -80,7 +114,8 @@ ShaderCode ShaderPackage::load(std::string_view id, std::string_view expected_st
                                uint32 threads) const {
   const auto entry = entries_.find(id);
   if (entry == entries_.end()) {
-    throw std::runtime_error(std::format("Shader '{}' is missing from {}", id, root_.string()));
+    throw std::runtime_error(
+        std::format("Shader '{}' is missing from {}", id, directory_.string()));
   }
   const auto& metadata = entry->second;
   if (metadata.stage != expected_stage) {

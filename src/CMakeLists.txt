@@ -2,6 +2,7 @@ add_executable(
   tvox
   main.cpp
   App.cpp
+  LaunchOptions.cpp
   core/FileIo.cpp
   core/Logger.cpp
   platform/Window.cpp
@@ -37,6 +38,7 @@ target_include_directories(
           ${PROJECT_SOURCE_DIR}/resources/shaders/passes)
 
 if(TVOX_DEVELOPMENT)
+  target_sources(tvox PRIVATE graphics/debug/ShaderReload.cpp)
   target_compile_definitions(tvox PRIVATE TVOX_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()
 

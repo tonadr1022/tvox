@@ -35,8 +35,7 @@ void Renderer::DestroyPipeline::operator()(gpu::PSO* pipeline) const {
   gpu::destroy_pso(pipeline);
 }
 
-Renderer::Pipelines Renderer::create_graphics_pipelines(const std::filesystem::path& shader_root) {
-  const ShaderPackage package{shader_root};
+Renderer::Pipelines Renderer::create_graphics_pipelines(const ShaderPackage& package) {
   const auto task = package.load("meshlet:task_main", "amplification", MESHLET_TASK_GROUP_SIZE);
   const auto mesh = package.load("meshlet:mesh_main", "mesh", MESHLET_TASK_GROUP_SIZE);
   const auto mesh_fragment = package.load("meshlet:fs_main", "fragment");
@@ -80,17 +79,17 @@ Renderer::Pipelines Renderer::create_graphics_pipelines(const std::filesystem::p
 }
 
 #ifdef TVOX_SOURCE_DIR
-void Renderer::reload_graphics_pipelines(const std::filesystem::path& shader_root) {
+void Renderer::reload_graphics_pipelines(const ShaderPackage& shaders) {
+  if (shaders.directory() == shader_package_directory_) {
+    LINFO("Shaders are already up to date");
+    return;
+  }
   try {
-    auto generation = std::filesystem::canonical(shader_root);
-    if (generation == shader_root_) {
-      LINFO("Shaders are already up to date");
-      return;
-    }
-    auto replacement = create_graphics_pipelines(generation);
+    auto directory = shaders.directory();
+    auto replacement = create_graphics_pipelines(shaders);
     gpu::wait_idle(device_);
     pipelines_ = std::move(replacement);
-    shader_root_ = std::move(generation);
+    shader_package_directory_ = std::move(directory);
     LINFO("Reloaded shader pipelines");
   } catch (const std::exception& error) {
     LERROR("Cannot reload shaders: {}. Keeping the current shaders", error.what());
@@ -114,9 +113,9 @@ Renderer::Renderer(const InitInfo& info)
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
 
-  pipelines_ = create_graphics_pipelines(info.shader_root);
+  pipelines_ = create_graphics_pipelines(info.shaders);
 #ifdef TVOX_SOURCE_DIR
-  shader_root_ = info.shader_root;
+  shader_package_directory_ = info.shaders.directory();
 #endif
 
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),

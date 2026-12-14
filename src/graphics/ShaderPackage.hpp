@@ -3,6 +3,7 @@
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -12,7 +13,7 @@
 namespace gfx {
 
 #ifdef TVOX_SOURCE_DIR
-std::filesystem::path shader_cache_directory();
+std::filesystem::path development_shader_cache();
 #endif
 
 struct ShaderCode {
@@ -26,19 +27,30 @@ struct ShaderCode {
 
 class ShaderPackage {
 public:
-  explicit ShaderPackage(const std::filesystem::path& root);
+  [[nodiscard]]
+  static std::expected<ShaderPackage, std::string> open(const std::filesystem::path& directory);
+  [[nodiscard]]
+  static std::expected<ShaderPackage, std::string>
+  open_for_launch(const std::filesystem::path& override_directory);
+
+  [[nodiscard]]
+  const std::filesystem::path& directory() const {
+    return directory_;
+  }
 
   [[nodiscard]]
   ShaderCode load(std::string_view id, std::string_view expected_stage, uint32 threads = 1) const;
 
 private:
+  explicit ShaderPackage(std::filesystem::path directory);
+
   struct Entry {
     std::string stage;
     std::string native_entry;
     std::filesystem::path path;
   };
 
-  std::filesystem::path root_;
+  std::filesystem::path directory_;
   std::map<std::string, Entry, std::less<>> entries_;
 };
 

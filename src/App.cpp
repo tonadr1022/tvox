@@ -1,5 +1,6 @@
 #include "App.hpp"
 
+#include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "SDL3/SDL_error.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_init.h"
@@ -11,7 +12,6 @@
 
 #include "glm/ext/vector_float3.hpp"
 #include "graphics/Renderer.hpp"
-#include "graphics/ShaderPackage.hpp"
 #include "platform/Window.hpp"
 
 #include <algorithm>
@@ -23,10 +23,10 @@
 #include <optional>
 
 #ifdef TVOX_SOURCE_DIR
-#include "SDL3/SDL_process.h"
+#include "graphics/debug/ShaderReload.hpp"
 #endif
 
-App::App(const std::filesystem::path& shader_root) {
+App::App(const gfx::ShaderPackage& shaders) {
 #ifdef __APPLE__
   SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
 #endif
@@ -47,8 +47,8 @@ App::App(const std::filesystem::path& shader_root) {
            static_cast<int>(device_init_result.error));
   device_ = device_init_result.device;
 
-  renderer_ = make_scoped<gfx::Renderer>(gfx::Renderer::InitInfo{
-      .window = window_.get_window(), .device = device_, .shader_root = shader_root});
+  renderer_ =
+      make_scoped<gfx::Renderer>(gfx::Renderer::InitInfo{.device = device_, .shaders = shaders});
 }
 
 std::expected<void, std::string> App::load_scene(std::span<const scene::Instance> instances) {
@@ -66,11 +66,7 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
   uint8_t mouse_look_button{};
 
 #ifdef TVOX_SOURCE_DIR
-  const auto shader_cache = gfx::shader_cache_directory();
-  const auto cache_arg = shader_cache.string();
-  const char* cook_args[] = {TVOX_SOURCE_DIR "/scripts/compile-shaders.sh", "--output",
-                             cache_arg.c_str(), nullptr};
-  scoped_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> shader_cook{nullptr, SDL_DestroyProcess};
+  gfx::ShaderReload shader_reload;
 #endif
 
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
@@ -85,13 +81,8 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
       }
 #ifdef TVOX_SOURCE_DIR
       case SDL_EVENT_KEY_DOWN:
-        if (event.key.scancode == SDL_SCANCODE_F5 && !event.key.repeat && !shader_cook) {
-          shader_cook.reset(SDL_CreateProcess(cook_args, false));
-          if (shader_cook) {
-            LINFO("Cooking changed shaders");
-          } else {
-            LERROR("Cannot start the shader cooker: {}", SDL_GetError());
-          }
+        if (event.key.scancode == SDL_SCANCODE_F5 && !event.key.repeat) {
+          shader_reload.request();
         }
         break;
 #endif
@@ -123,15 +114,7 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
     }
 
 #ifdef TVOX_SOURCE_DIR
-    int cook_status{};
-    if (shader_cook && SDL_WaitProcess(shader_cook.get(), false, &cook_status)) {
-      shader_cook.reset();
-      if (cook_status == 0) {
-        renderer_->reload_graphics_pipelines(shader_cache / "active");
-      } else {
-        LERROR("Shader cook failed (status {}). Keeping the current shaders", cook_status);
-      }
-    }
+    shader_reload.update(*renderer_);
 #endif
 
     const bool* keys = SDL_GetKeyboardState(nullptr);

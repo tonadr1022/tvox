@@ -2,10 +2,8 @@
 #include "NoGraphicsAPI/types.h"
 #include "StaticModel.hpp"
 #include "TextureHeap.hpp"
-#include "debug/ImGuiUI.hpp"
 #include "scene/Scene.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
-#include <SDL3/SDL_metal.h>
 #include <array>
 #include <expected>
 #include <filesystem>
@@ -20,13 +18,13 @@ struct ImTextureData;
 
 namespace gfx {
 struct ImportedModel;
+class ShaderPackage;
 
 class Renderer {
 public:
   struct InitInfo {
-    SDL_Window* window{};
     gpu::Device* device{};
-    std::filesystem::path shader_root;
+    const ShaderPackage& shaders;
   };
 
   explicit Renderer(const InitInfo& info);
@@ -49,7 +47,7 @@ public:
   bool render_frame(const CameraInfo& camera);
   void on_imgui();
 #ifdef TVOX_SOURCE_DIR
-  void reload_graphics_pipelines(const std::filesystem::path& shader_root);
+  void reload_graphics_pipelines(const ShaderPackage& shaders);
 #endif
 
 private:
@@ -109,10 +107,10 @@ private:
   using Pipelines =
       std::array<std::unique_ptr<gpu::PSO, DestroyPipeline>, static_cast<size_t>(Pipeline::Count)>;
 
-  Pipelines create_graphics_pipelines(const std::filesystem::path& shader_root);
+  Pipelines create_graphics_pipelines(const ShaderPackage& shaders);
   Pipelines pipelines_{};
 #ifdef TVOX_SOURCE_DIR
-  std::filesystem::path shader_root_;
+  std::filesystem::path shader_package_directory_;
 #endif
 
   gpu::PSO* get_pipeline(Pipeline id) const {
