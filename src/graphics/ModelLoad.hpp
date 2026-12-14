@@ -27,6 +27,7 @@ struct MeshDraw {
 
 struct Material {
   uint32_t albedo_idx;
+  uint32_t normal_idx;
 };
 
 struct ImportedModel {

@@ -234,11 +234,14 @@ load_static_gltf_model(const std::filesystem::path& path) {
 
   // Only upload base color images referenced by the forward path.
   std::vector<uint32_t> image_indices(data->images_count, UINT32_MAX);
-  for (size_t i = 0; i < data->materials_count; ++i) {
-    const auto* texture = data->materials[i].pbr_metallic_roughness.base_color_texture.texture;
+  enum class TextureType { BaseColor, Normal, Count };
+  auto add_texture = [&image_indices, &data, &model, &parent_dir](
+                         [[maybe_unused]]
+                         TextureType type,
+                         const cgltf_texture* texture) -> std::expected<uint32, std::string> {
     if (!texture || !texture->image || !texture->image->uri ||
         std::string_view(texture->image->uri).starts_with("data:")) {
-      return std::unexpected(std::format("Material {} needs an external base color image", i));
+      return std::unexpected("Invalid texture");
     }
     auto& index = image_indices[texture->image - data->images];
     if (index == UINT32_MAX) {
@@ -247,7 +250,21 @@ load_static_gltf_model(const std::filesystem::path& path) {
           .path = parent_dir / std::string(texture->image->uri),
       });
     }
-    model.materials.push_back({.albedo_idx = index});
+    return index;
+  };
+
+  for (size_t i = 0; i < data->materials_count; ++i) {
+    const cgltf_material& material = data->materials[i];
+    auto base_color_result = add_texture(
+        TextureType::BaseColor, material.pbr_metallic_roughness.base_color_texture.texture);
+    if (!base_color_result) {
+      return std::unexpected(std::format("Cannot load base color texture for material {}: {}", i,
+                                         base_color_result.error()));
+    }
+    auto normal_result = add_texture(TextureType::Normal, material.normal_texture.texture);
+
+    model.materials.push_back({.albedo_idx = base_color_result.value(),
+                               .normal_idx = normal_result ? normal_result.value() : 0});
   }
   if (model.mesh_draws.empty() || model.meshlets.empty()) {
     return std::unexpected(std::format("No indexed triangles in {}", path.string()));

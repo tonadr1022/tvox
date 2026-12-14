@@ -27,13 +27,14 @@ void ImGuiUI::init(SDL_Window* window) {
   ImGuiIO& io = ImGui::GetIO();
   io.IniFilename = nullptr;
   const auto font_path = core::resource_path("project/fonts/ComicMono.ttf");
-  io.FontDefault = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 16.0f);
+  ImGui::GetStyle().FontSizeBase = 16.0f;
+  io.FontDefault = io.Fonts->AddFontFromFileTTF(font_path.string().c_str());
   FATAL_IF(!io.FontDefault, "Failed to load ImGui font: {}", font_path.string());
   FATAL_IF(!ImGui_ImplSDL3_InitForMetal(window), "Failed to initialize ImGui SDL3 backend");
   initialized_ = true;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
   io.BackendRendererName = "tvox_NoGraphicsAPI";
-  io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
 }
 
 void ImGuiUI::process_event(const SDL_Event& event) const {

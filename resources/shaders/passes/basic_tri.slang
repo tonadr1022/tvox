@@ -7,6 +7,7 @@ struct VOut {
   float4 position : SV_Position;
   float2 uv;
   nointerpolation uint albedo_idx : TEXCOORD1;
+  nointerpolation uint normal_idx : TEXCOORD2;
 };
 
 [shader("vertex")]
@@ -19,6 +20,7 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
   float4 world_position = mul(instance.transform, float4(vertex.position, 1.0));
   output.position = mul(g_root.view_proj, world_position);
   output.albedo_idx = material.albedo_idx;
+  output.normal_idx = material.normal_idx;
   output.uv = vertex.uv;
 
   return output;
@@ -26,5 +28,5 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
 
 [shader("fragment")]
 float4 fs_main(VOut input) : SV_Target0 {
-  return sample_base_color(input.albedo_idx, input.uv);
+  return sample_base_color(input.normal_idx, input.uv);
 }

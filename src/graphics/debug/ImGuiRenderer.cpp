@@ -3,7 +3,7 @@
 #include "NoGraphicsAPI/types.h"
 #include "NoGraphicsAPIUtility/bump_allocator.hpp"
 #include "core/Assert.hpp"
-#include "graphics/TextureHeap.hpp"
+#include "graphics/Renderer.hpp"
 #include "imgui_shared.h"
 #include <algorithm>
 #include <cmath>
@@ -12,19 +12,56 @@
 #include <imgui.h>
 
 namespace gfx {
-ImageView get_or_create_imgui_font_atlas() {
-  unsigned char* pixels{};
-  int width{}, height{};
-  auto* fonts = ImGui::GetIO().Fonts;
-  fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-  FATAL_IF(!pixels || width <= 0 || height <= 0, "Empty font atlas");
-  return {.extent = {static_cast<uint32>(width), static_cast<uint32>(height)},
-          .format = gpu::Format::rgba8_unorm,
-          .pixels = {pixels, static_cast<size_t>(width) * static_cast<size_t>(height) * 4}};
-}
+std::expected<void, std::string> Renderer::update_imgui_textures() {
+  const auto* draw_data = ImGui::GetDrawData();
+  if (!draw_data || !draw_data->Textures) {
+    return {};
+  }
 
-void set_imgui_font_atlas_binding(uint32 binding) {
-  ImGui::GetIO().Fonts->SetTexID(static_cast<ImTextureID>(binding) + 1);
+  for (auto* data : *draw_data->Textures) {
+    if (data->Status == ImTextureStatus_WantDestroy && data->UnusedFrames > 0) {
+      if (auto entry = imgui_textures_.find(data); entry != imgui_textures_.end()) {
+        textures_.retire(std::move(entry->second), latest_timeline_pt_.value);
+        imgui_textures_.erase(entry);
+      }
+      data->SetTexID(ImTextureID_Invalid);
+      data->SetStatus(ImTextureStatus_Destroyed);
+      continue;
+    }
+    if (data->Status != ImTextureStatus_WantCreate && data->Status != ImTextureStatus_WantUpdates) {
+      continue;
+    }
+    if (data->Format != ImTextureFormat_RGBA32) {
+      return std::unexpected("Unsupported ImGui texture format");
+    }
+    if (auto slots = textures_.reserve_sampled_slots(1, latest_timeline_pt_.value); !slots) {
+      return slots;
+    }
+
+    gpu::UploadQueue queue{device_};
+    if (!queue.valid()) {
+      return std::unexpected("Cannot create ImGui upload queue");
+    }
+    // Upload a replacement so earlier frames can keep sampling the old atlas.
+    TextureUploadBatch batch{textures_, queue};
+    auto replacement = batch.upload(
+        {.extent = {static_cast<uint32>(data->Width), static_cast<uint32>(data->Height)},
+         .format = gpu::Format::rgba8_unorm,
+         .pixels = {data->GetPixels(), static_cast<size_t>(data->GetSizeInBytes())}});
+    if (!replacement) {
+      return std::unexpected(std::move(replacement.error()));
+    }
+    batch.wait();
+
+    auto& texture = imgui_textures_[data];
+    if (texture.native()) {
+      textures_.retire(std::move(texture), latest_timeline_pt_.value);
+    }
+    texture = std::move(*replacement);
+    data->SetTexID(static_cast<ImTextureID>(texture.sampled_index().value()) + 1);
+    data->SetStatus(ImTextureStatus_OK);
+  }
+  return {};
 }
 
 void draw_imgui(gpu::CommandBuffer* commands, const gpu::PSO* pipeline, gpu::BumpAllocator& scratch,

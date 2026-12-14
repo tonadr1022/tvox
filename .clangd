@@ -1,2 +1,13 @@
 CompileFlags:
   CompilationDatabase: "build/active"
+---
+If:
+  PathMatch: resources/shaders/passes/[^/]+\.h
+CompileFlags:
+  CompilationDatabase: None
+  Compiler: clang++
+  Add:
+    - -xc++-header
+    - -std=c++23
+    - -I../../../third_party/NoGraphicsAPI/utility/include
+    - -I../../../third_party/NoGraphicsAPI/include

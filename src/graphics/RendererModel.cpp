@@ -61,7 +61,10 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
   std::vector<MeshletCandidate> work;
   material_data.reserve(model.materials.size());
   for (const auto& material : model.materials) {
-    material_data.push_back({resident.images.at(material.albedo_idx).sampled_index().value()});
+    material_data.push_back({
+        .albedo_idx = resident.images.at(material.albedo_idx).sampled_index().value(),
+        .normal_idx = resident.images.at(material.normal_idx).sampled_index().value(),
+    });
   }
   mesh_data.reserve(model.meshes.size());
   for (const auto& mesh : model.meshes) {

@@ -16,6 +16,7 @@ struct MeshGPUData {
 
 struct MaterialGPUData {
   uint32 albedo_idx;
+  uint32 normal_idx;
 };
 
 #ifndef __SLANG__

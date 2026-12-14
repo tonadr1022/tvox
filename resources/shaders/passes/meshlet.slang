@@ -14,7 +14,7 @@ groupshared MeshletTaskPayload s_payload;
 
 [shader("amplification")]
 [numthreads(MESHLET_TASK_GROUP_SIZE, 1, 1)]
-void task_main(uint thread_idx : SV_GroupThreadID, uint group_idx : SV_GroupID) {
+void task_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
   if (thread_idx == 0) {
     s_visible_count = 0;
   }
@@ -25,13 +25,12 @@ void task_main(uint thread_idx : SV_GroupThreadID, uint group_idx : SV_GroupID) 
     const MeshletCandidate candidate = g_root.candidates[candidate_idx];
     const MeshletGPUData meshlet = g_root.meshlets[candidate.meshlet_id];
     const InstanceGPUData instance = g_root.instances[candidate.instance_id];
-    const float3 center =
-        mul(instance.transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
+    const float3 center = mul(instance.transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
     const float3 axis_x = mul(instance.transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
     const float3 axis_y = mul(instance.transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
     const float3 axis_z = mul(instance.transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
-    const float radius = meshlet.center_radius.w * max(length(axis_x),
-                                                       max(length(axis_y), length(axis_z)));
+    const float radius =
+        meshlet.center_radius.w * max(length(axis_x), max(length(axis_y), length(axis_z)));
 
     bool visible = true;
     for (uint plane_idx = 0; plane_idx < 6; ++plane_idx) {
@@ -55,7 +54,7 @@ void task_main(uint thread_idx : SV_GroupThreadID, uint group_idx : SV_GroupID) 
 [outputtopology("triangle")]
 [shader("mesh")]
 [numthreads(MESHLET_TASK_GROUP_SIZE, 1, 1)]
-void mesh_main(uint thread_idx : SV_GroupThreadID, uint group_idx : SV_GroupID,
+void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
                in payload MeshletTaskPayload payload,
                out vertices MeshletVOut vertices[MESHLET_MAX_VERTICES],
                out indices uint3 triangles[MESHLET_MAX_TRIANGLES]) {
@@ -72,12 +71,11 @@ void mesh_main(uint thread_idx : SV_GroupThreadID, uint group_idx : SV_GroupID,
        vertex_idx += MESHLET_TASK_GROUP_SIZE) {
     const uint source_vertex_idx = g_root.meshlet_vertices[meshlet.vertex_offset + vertex_idx];
     const Vertex source_vertex = g_root.vertices[source_vertex_idx];
-    const float4 world_position =
-        mul(instance.transform, float4(source_vertex.position, 1.0));
+    const float4 world_position = mul(instance.transform, float4(source_vertex.position, 1.0));
     MeshletVOut output_vertex;
     output_vertex.position = mul(g_root.view_proj, world_position);
     output_vertex.uv = source_vertex.uv;
-    output_vertex.albedo_idx = material.albedo_idx;
+    output_vertex.albedo_idx = material.normal_idx;
     vertices[vertex_idx] = output_vertex;
   }
 

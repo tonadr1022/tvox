@@ -12,7 +12,10 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+struct ImTextureData;
 
 namespace gfx {
 struct ImportedModel;
@@ -71,6 +74,7 @@ private:
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const glm::mat4& view_projection) const;
   void create_graphics_pipelines();
+  std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
@@ -82,7 +86,7 @@ private:
   TextureStore textures_;
   gpu::DeleteQueue delete_queue_;
   std::vector<std::unique_ptr<ResidentModel>> resident_models_;
-  Texture imgui_font_atlas_;
+  std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture scene_color_;
   Texture scene_depth_;
   gpu::SamplerDescriptorHeap* samplers_{};

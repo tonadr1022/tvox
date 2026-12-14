@@ -136,7 +136,11 @@ Renderer::~Renderer() {
   gpu::destroy_render_view(std::exchange(depth_, nullptr));
   scene_color_ = {};
   scene_depth_ = {};
-  imgui_font_atlas_ = {};
+  for (auto& [data, texture] : imgui_textures_) {
+    data->SetTexID(ImTextureID_Invalid);
+    data->SetStatus(ImTextureStatus_Destroyed);
+  }
+  imgui_textures_.clear();
   resident_models_.clear();
   textures_.shutdown();
   gpu::destroy_sampler_descriptor_heap(std::exchange(samplers_, nullptr));
@@ -191,19 +195,11 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
 
   std::vector<std::unique_ptr<ResidentModel>> models;
   models.reserve(positions_by_model.size());
-  Texture font;
   gpu::UploadQueue upload_queue{device_};
   if (!upload_queue.valid()) {
     return std::unexpected{"Cannot create upload queue"};
   }
   TextureUploadBatch image_uploads{textures_, upload_queue};
-  if (!imgui_font_atlas_.native()) {
-    auto imgui_font = image_uploads.upload(get_or_create_imgui_font_atlas());
-    if (!imgui_font) {
-      return std::unexpected{std::move(imgui_font.error())};
-    }
-    font = std::move(*imgui_font);
-  }
 
   for (const auto& [path, positions] : positions_by_model) {
     const auto model = load_static_gltf_model(path);
@@ -236,10 +232,6 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
     gpu::wait_idle(device_);
   }
   resident_models_ = std::move(models);
-  if (font.native()) {
-    imgui_font_atlas_ = std::move(font);
-    set_imgui_font_atlas_binding(imgui_font_atlas_.sampled_index().value());
-  }
   LINFO("Scene loaded (instances={}, unique models={})", instances.size(), resident_models_.size());
   return {};
 }
@@ -295,6 +287,11 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   const auto view =
       glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
 
+  const auto imgui_textures = update_imgui_textures();
+  if (!imgui_textures) {
+    LWARN("Cannot update ImGui textures: {}", imgui_textures.error());
+  }
+
   textures_.bind_sampled_heap(commands);
   gpu::set_sampler_descriptor_heap(commands, samplers_);
   using gpu::Access;
@@ -324,7 +321,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   FATAL_IF(!root.cpu, "No room for post process root");
   *root.cpu = {.mult = 1.f, .tex = scene_color_.sampled_index().value()};
   gpu::draw(commands, root.gpu, 3);
-  draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
+  if (imgui_textures) {
+    draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
+  }
   gpu::end_render_pass(commands);
   present(commands, frame);
   return true;
