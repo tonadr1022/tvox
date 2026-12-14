@@ -1,5 +1,6 @@
 #pragma once
 #include "NoGraphicsAPI/types.h"
+#include "ShaderPackage.hpp"
 #include "StaticModel.hpp"
 #include "TextureHeap.hpp"
 #include "scene/Scene.hpp"
@@ -18,7 +19,6 @@ struct ImTextureData;
 
 namespace gfx {
 struct ImportedModel;
-class ShaderPackage;
 
 class Renderer {
 public:
@@ -47,7 +47,7 @@ public:
   bool render_frame(const CameraInfo& camera);
   void on_imgui();
 #ifdef TVOX_SOURCE_DIR
-  void reload_graphics_pipelines(const ShaderPackage& shaders);
+  void reload_graphics_pipelines(ShaderPackage shaders);
 #endif
 
 private:
@@ -107,10 +107,11 @@ private:
   using Pipelines =
       std::array<std::unique_ptr<gpu::PSO, DestroyPipeline>, static_cast<size_t>(Pipeline::Count)>;
 
-  Pipelines create_graphics_pipelines(const ShaderPackage& shaders);
+  Pipelines create_graphics_pipelines(const ShaderPackage& shaders,
+                                      const ShaderPackage* previous = nullptr);
   Pipelines pipelines_{};
 #ifdef TVOX_SOURCE_DIR
-  std::filesystem::path shader_package_directory_;
+  ShaderPackage shader_package_;
 #endif
 
   gpu::PSO* get_pipeline(Pipeline id) const {

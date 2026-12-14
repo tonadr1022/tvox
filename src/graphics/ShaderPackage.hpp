@@ -34,9 +34,7 @@ public:
   open_for_launch(const std::filesystem::path& override_directory);
 
   [[nodiscard]]
-  const std::filesystem::path& directory() const {
-    return directory_;
-  }
+  bool has_same_shader(const ShaderPackage& other, std::string_view id) const;
 
   [[nodiscard]]
   ShaderCode load(std::string_view id, std::string_view expected_stage, uint32 threads = 1) const;
@@ -47,7 +45,9 @@ private:
   struct Entry {
     std::string stage;
     std::string native_entry;
-    std::filesystem::path path;
+    std::string digest;
+
+    bool operator==(const Entry&) const = default;
   };
 
   std::filesystem::path directory_;

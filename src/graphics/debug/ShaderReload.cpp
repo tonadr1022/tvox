@@ -4,6 +4,7 @@
 #include "core/Logger.hpp"
 #include "graphics/Renderer.hpp"
 #include "graphics/ShaderPackage.hpp"
+#include <utility>
 
 namespace gfx {
 
@@ -35,12 +36,12 @@ void ShaderReload::update(Renderer& renderer) {
     LERROR("Shader cook failed (status {}). Keeping the current shaders", status);
     return;
   }
-  const auto shaders = ShaderPackage::open(cache_directory_ / "active");
+  auto shaders = ShaderPackage::open(cache_directory_ / "active");
   if (!shaders) {
     LERROR("Cannot reload shaders: {}. Keeping the current shaders", shaders.error());
     return;
   }
-  renderer.reload_graphics_pipelines(*shaders);
+  renderer.reload_graphics_pipelines(std::move(*shaders));
 }
 
 } // namespace gfx

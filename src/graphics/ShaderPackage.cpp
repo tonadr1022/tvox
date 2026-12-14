@@ -103,11 +103,18 @@ ShaderPackage::ShaderPackage(std::filesystem::path directory) : directory_(std::
     if (!entries_
              .try_emplace(id, Entry{.stage = required_string(*table, "stage"),
                                     .native_entry = required_string(*table, "entry"),
-                                    .path = directory_ / relative})
+                                    .digest = std::move(digest)})
              .second) {
       throw std::runtime_error(std::format("Duplicate shader '{}'", id));
     }
   }
+}
+
+bool ShaderPackage::has_same_shader(const ShaderPackage& other, std::string_view id) const {
+  const auto entry = entries_.find(id);
+  const auto previous = other.entries_.find(id);
+  return entry != entries_.end() && previous != other.entries_.end() &&
+         entry->second == previous->second;
 }
 
 ShaderCode ShaderPackage::load(std::string_view id, std::string_view expected_stage,
@@ -122,12 +129,12 @@ ShaderCode ShaderPackage::load(std::string_view id, std::string_view expected_st
     throw std::runtime_error(std::format("Shader '{}' has stage '{}', expected '{}'", id,
                                          metadata.stage, expected_stage));
   }
-  if (!std::filesystem::is_regular_file(metadata.path) ||
-      std::filesystem::canonical(metadata.path) != metadata.path) {
+  const auto path = directory_ / "blobs" / (metadata.digest + ".metallib");
+  if (!std::filesystem::is_regular_file(path) || std::filesystem::canonical(path) != path) {
     throw std::runtime_error(
         std::format("Shader '{}' does not refer to a regular package path", id));
   }
-  auto bytes = core::read_binary_file(metadata.path);
+  auto bytes = core::read_binary_file(path);
   if (!bytes) {
     throw std::runtime_error(bytes.error());
   }

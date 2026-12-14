@@ -12,6 +12,7 @@
 #include "glm/trigonometric.hpp"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -21,6 +22,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -29,68 +31,90 @@ namespace {
 constexpr auto scene_format = gpu::Format::rgba32_float;
 constexpr auto depth_format = gpu::Format::d32_float;
 constexpr auto display_format = gpu::Format::bgra8_unorm;
+
+struct PipelineShader {
+  std::string_view id;
+  std::string_view stage;
+  uint32 threads = 1;
+};
 } // namespace
 
 void Renderer::DestroyPipeline::operator()(gpu::PSO* pipeline) const {
   gpu::destroy_pso(pipeline);
 }
 
-Renderer::Pipelines Renderer::create_graphics_pipelines(const ShaderPackage& package) {
-  const auto task = package.load("meshlet:task_main", "amplification", MESHLET_TASK_GROUP_SIZE);
-  const auto mesh = package.load("meshlet:mesh_main", "mesh", MESHLET_TASK_GROUP_SIZE);
-  const auto mesh_fragment = package.load("meshlet:fs_main", "fragment");
-  const auto post_vertex = package.load("post_process:vs_main", "vertex");
-  const auto post_fragment = package.load("post_process:fs_main", "fragment");
-  const auto imgui_vertex = package.load("imgui:vs_main", "vertex");
-  const auto imgui_fragment = package.load("imgui:fs_main", "fragment");
-
-  using enum gpu::BlendFactor;
-
+Renderer::Pipelines Renderer::create_graphics_pipelines(const ShaderPackage& shaders,
+                                                        const ShaderPackage* previous) {
   Pipelines pipelines;
-  const auto install = [&pipelines](Pipeline id, const char* name, const char* kind,
-                                    gpu::PSO* pipeline) {
+  const auto build = [&](Pipeline id, std::string_view name, auto create, auto... inputs) {
+    if (previous && (shaders.has_same_shader(*previous, inputs.id) && ...)) {
+      return;
+    }
+    // ShaderCode owns the stage data until the synchronous PSO creation call returns.
+    auto* pipeline = create(shaders.load(inputs.id, inputs.stage, inputs.threads).stage()...);
     if (!pipeline) {
-      throw std::runtime_error(std::format("Failed to create {} pipeline {}", kind, name));
+      throw std::runtime_error(std::format("Failed to create pipeline {}", name));
     }
     pipelines[static_cast<size_t>(id)].reset(pipeline);
-    LINFO("Created {} pipeline {}", kind, name);
+    LINFO("Created pipeline {}", name);
   };
 
-  install(Pipeline::Forward, "Forward", "mesh",
-          gpu::create_mesh_pso(device_, {.task = task.stage(),
-                                         .mesh = mesh.stage(),
-                                         .fragment = mesh_fragment.stage(),
-                                         .color_targets = {{.format = scene_format}},
-                                         .depth_format = depth_format}));
-  install(Pipeline::PostProcess, "PostProcess", "graphics",
-          gpu::create_graphics_pso(device_, {.vertex = post_vertex.stage(),
-                                             .fragment = post_fragment.stage(),
-                                             .color_targets = {{.format = display_format}}}));
-  install(
-      Pipeline::ImGui, "ImGui", "graphics",
-      gpu::create_graphics_pso(
-          device_, {.vertex = imgui_vertex.stage(),
-                    .fragment = imgui_fragment.stage(),
-                    .color_targets = {{.format = display_format,
-                                       .blend = {.enabled = true,
-                                                 .color = {source_alpha, one_minus_source_alpha},
-                                                 .alpha = {one, one_minus_source_alpha}}}}}));
+  build(
+      Pipeline::Forward, "Forward",
+      [this](gpu::ShaderStage task, gpu::ShaderStage mesh, gpu::ShaderStage fragment) {
+        return gpu::create_mesh_pso(device_, {.task = task,
+                                              .mesh = mesh,
+                                              .fragment = fragment,
+                                              .color_targets = {{.format = scene_format}},
+                                              .depth_format = depth_format});
+      },
+      PipelineShader{"meshlet:task_main", "amplification", MESHLET_TASK_GROUP_SIZE},
+      PipelineShader{"meshlet:mesh_main", "mesh", MESHLET_TASK_GROUP_SIZE},
+      PipelineShader{"meshlet:fs_main", "fragment"});
+  build(
+      Pipeline::PostProcess, "PostProcess",
+      [this](gpu::ShaderStage vertex, gpu::ShaderStage fragment) {
+        return gpu::create_graphics_pso(device_, {.vertex = vertex,
+                                                  .fragment = fragment,
+                                                  .color_targets = {{.format = display_format}}});
+      },
+      PipelineShader{"post_process:vs_main", "vertex"},
+      PipelineShader{"post_process:fs_main", "fragment"});
+  build(
+      Pipeline::ImGui, "ImGui",
+      [this](gpu::ShaderStage vertex, gpu::ShaderStage fragment) {
+        using enum gpu::BlendFactor;
+        return gpu::create_graphics_pso(
+            device_, {.vertex = vertex,
+                      .fragment = fragment,
+                      .color_targets = {{.format = display_format,
+                                         .blend = {.enabled = true,
+                                                   .color = {source_alpha, one_minus_source_alpha},
+                                                   .alpha = {one, one_minus_source_alpha}}}}});
+      },
+      PipelineShader{"imgui:vs_main", "vertex"}, PipelineShader{"imgui:fs_main", "fragment"});
   return pipelines;
 }
 
 #ifdef TVOX_SOURCE_DIR
-void Renderer::reload_graphics_pipelines(const ShaderPackage& shaders) {
-  if (shaders.directory() == shader_package_directory_) {
-    LINFO("Shaders are already up to date");
-    return;
-  }
+void Renderer::reload_graphics_pipelines(ShaderPackage shaders) {
   try {
-    auto directory = shaders.directory();
-    auto replacement = create_graphics_pipelines(shaders);
+    auto replacements = create_graphics_pipelines(shaders, &shader_package_);
+    const auto count =
+        std::ranges::count_if(replacements, [](const auto& pso) { return pso != nullptr; });
+    if (count == 0) {
+      shader_package_ = std::move(shaders);
+      LINFO("Shader pipelines are already up to date");
+      return;
+    }
     gpu::wait_idle(device_);
-    pipelines_ = std::move(replacement);
-    shader_package_directory_ = std::move(directory);
-    LINFO("Reloaded shader pipelines");
+    for (size_t i = 0; i < replacements.size(); ++i) {
+      if (replacements[i]) {
+        pipelines_[i] = std::move(replacements[i]);
+      }
+    }
+    shader_package_ = std::move(shaders);
+    LINFO("Reloaded {} shader pipelines", count);
   } catch (const std::exception& error) {
     LERROR("Cannot reload shaders: {}. Keeping the current shaders", error.what());
   }
@@ -100,7 +124,12 @@ void Renderer::reload_graphics_pipelines(const ShaderPackage& shaders) {
 Renderer::Renderer(const InitInfo& info)
     : device_(info.device),
       latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(info.device)}),
-      delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())) {
+      delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size()))
+#ifdef TVOX_SOURCE_DIR
+      ,
+      shader_package_(info.shaders)
+#endif
+{
 #ifndef __APPLE__
   FATAL("TODO support linux windows when adding vulkan support");
 #endif
@@ -114,9 +143,6 @@ Renderer::Renderer(const InitInfo& info)
   }
 
   pipelines_ = create_graphics_pipelines(info.shaders);
-#ifdef TVOX_SOURCE_DIR
-  shader_package_directory_ = info.shaders.directory();
-#endif
 
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
