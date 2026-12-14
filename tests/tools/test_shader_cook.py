@@ -10,7 +10,6 @@ import pytest
 from tvox_tools import shaders
 from tvox_tools.process import ToolError
 from tvox_tools.shader_backend import CompiledShader, Entry, read_depfile
-from tvox_tools.shader_cache import ShaderCache
 from tvox_tools.shaders import OVERLAY_PATCH, OVERLAY_SOURCE, Settings, Snapshot, cook_locked
 
 
@@ -61,10 +60,9 @@ class Fixture:
                 self.root,
                 self.settings,
                 "metal",
-                ShaderCache(self.output, "metallib"),
+                self.output,
                 self.backend,
                 snapshot,
-                Path(scratch) / "overlay",
                 Path(scratch),
                 2,
             )
@@ -203,7 +201,6 @@ def test_real_metal_cook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
         shaders.ROOT / "third_party/NoGraphicsAPI/utility/include",
         root / "third_party/NoGraphicsAPI/utility/include",
     )
-    (root / "src").mkdir()
     monkeypatch.setattr(shaders, "CONFIG", root / "resources/shaders/cook.toml")
     monkeypatch.setattr(shaders, "ROOT", root)
     slang = os.environ["TVOX_TEST_SLANGC"]

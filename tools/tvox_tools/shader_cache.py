@@ -10,6 +10,7 @@ from uuid import uuid4
 import tomli_w
 
 from .process import atomic_write, digest_file, fingerprint
+from .shader_backend import Entry
 
 SCHEMA = 1
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -31,15 +32,6 @@ def write_json(path: Path, value: object) -> None:
 @dataclass(frozen=True)
 class Artifact:
     entry: str
-    sha256: str
-
-
-@dataclass(frozen=True)
-class PackageEntry:
-    id: str
-    stage: str
-    entry: str
-    path: str
     sha256: str
 
 
@@ -88,13 +80,30 @@ class ShaderCache:
             atomic_write(blob, library.read_bytes())
         write_json(job, {**asdict(artifact), "dependencies": dependencies, "key": key})
 
-    def publish(self, target: str, backend: str, entries: list[PackageEntry]) -> Path:
+    def publish(
+        self, target: str, backend: str, entries: list[Entry], artifacts: dict[str, Artifact]
+    ) -> Path:
+        rows = []
+        blobs = {}
+        for entry in entries:
+            artifact = artifacts[entry.id]
+            blob = self.blob(artifact.sha256)
+            blobs[blob] = artifact.sha256
+            rows.append(
+                {
+                    "id": entry.id,
+                    "stage": entry.stage,
+                    "entry": artifact.entry,
+                    "path": blob.as_posix(),
+                    "sha256": artifact.sha256,
+                }
+            )
         manifest = tomli_w.dumps(
             {
                 "schema_version": SCHEMA,
                 "target": target,
                 "backend": backend,
-                "entries": [asdict(entry) for entry in entries],
+                "entries": rows,
             }
         ).encode()
         digest = hashlib.sha256(manifest).hexdigest()
@@ -106,30 +115,28 @@ class ShaderCache:
         active_name = active.decode("ascii", errors="replace").strip()
         if re.fullmatch(rf"{digest}(?:-[0-9a-f]{{32}})?", active_name):
             active_generation = generations / active_name
-            if package_matches(active_generation, manifest, entries):
+            if package_matches(active_generation, manifest, blobs):
                 return active_generation
 
-        if generation.exists() and not package_matches(generation, manifest, entries):
+        if generation.exists() and not package_matches(generation, manifest, blobs):
             # Preserve the immutable generation if a reader still holds its path.
             generation = generations / f"{digest}-{uuid4().hex}"
         if not generation.exists():
             with TemporaryDirectory(dir=generations) as scratch:
                 staged = Path(scratch) / "package"
                 (staged / "blobs").mkdir(parents=True)
-                for entry in entries:
-                    blob = staged / entry.path
-                    if not blob.exists():
-                        shutil.copyfile(self.cache / entry.path, blob)
+                for blob in blobs:
+                    shutil.copyfile(self.cache / blob, staged / blob)
                 (staged / "manifest.toml").write_bytes(manifest)
                 staged.rename(generation)
         atomic_write(current, f"{generation.name}\n".encode())
         return generation
 
 
-def package_matches(root: Path, manifest: bytes, entries: list[PackageEntry]) -> bool:
+def package_matches(root: Path, manifest: bytes, blobs: dict[Path, str]) -> bool:
     try:
         return (root / "manifest.toml").read_bytes() == manifest and all(
-            digest_file(root / entry.path) == entry.sha256 for entry in entries
+            digest_file(root / blob) == digest for blob, digest in blobs.items()
         )
     except OSError:
         return False

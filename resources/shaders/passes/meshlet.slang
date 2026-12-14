@@ -6,7 +6,7 @@ GPU_ROOT(MeshletPassRoot, g_root)
 struct MeshletVOut {
   float4 position : SV_Position;
   float2 uv : TEXCOORD0;
-  nointerpolation uint albedo_idx : TEXCOORD1;
+  nointerpolation uint32 albedo_idx : TEXCOORD1;
 };
 
 groupshared uint s_visible_count;

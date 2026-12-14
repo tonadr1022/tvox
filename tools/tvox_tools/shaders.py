@@ -8,13 +8,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .process import ROOT, ToolError, cli, digest_file, fingerprint, run
+from .process import ROOT, ToolError, digest_file, fingerprint, run
 from .shader_backend import Backend, CompiledShader, Entry, MetalBackend
-from .shader_cache import SCHEMA, Artifact, PackageEntry, ShaderCache, read_json, write_json
+from .shader_cache import SCHEMA, Artifact, ShaderCache, read_json, write_json
 
 CONFIG = ROOT / "resources/shaders/cook.toml"
 OVERLAY_SOURCE = Path("third_party/NoGraphicsAPI/include/NoGraphicsAPI/shader.slang")
 OVERLAY_PATCH = Path("resources/shaders/nographicsapi-pr23.patch")
+OVERLAY_FILE = Path("include/NoGraphicsAPI/shader.slang")
 DEFAULT_OUTPUT = ROOT / "build/shaders"
 
 
@@ -41,7 +42,6 @@ class Settings:
         if (
             not isinstance(source_root, str)
             or not isinstance(include_roots, list)
-            or not include_roots
             or not all(isinstance(path, str) and path for path in include_roots)
         ):
             raise ToolError(f"Expected a source root and ordered include roots in {config}")
@@ -83,11 +83,10 @@ class Snapshot:
 
 
 def prepare_overlay(root: Path, scratch: Path) -> Path:
-    directory = scratch / "include"
-    output = directory / "NoGraphicsAPI/shader.slang"
+    output = scratch / OVERLAY_FILE
     output.parent.mkdir(parents=True)
     run(["patch", "-f", "-o", output, root / OVERLAY_SOURCE, "-i", root / OVERLAY_PATCH], cwd=root)
-    return directory
+    return scratch / "include"
 
 
 @dataclass(frozen=True)
@@ -101,11 +100,10 @@ def discover(
     backend: Backend,
     source_root: Path,
     snapshot: Snapshot,
-    recipe: object,
+    key: str,
     scratch: Path,
     record: Path,
 ) -> list[Entry]:
-    key = fingerprint([recipe, snapshot.modules, snapshot.inputs])
     cached = read_json(record)
     if isinstance(cached, dict) and cached.get("key") == key:
         try:
@@ -137,16 +135,16 @@ def compile_job(backend: Backend, source_root: Path, scratch: Path, job: Job) ->
     destination.mkdir()
     try:
         return backend.compile(source_root / job.entry.module, job.entry, destination)
-    except ToolError as error:
+    except (ToolError, OSError) as error:
         raise ToolError(
             f"Compiling {job.entry.id} ({backend.name}, {job.entry.stage})\n{error}"
         ) from error
 
 
 def dependency_paths(
-    root: Path, overlay: Path, source: Path, dependencies: list[Path]
+    root: Path, scratch: Path, source: Path, dependencies: list[Path]
 ) -> list[str]:
-    patched = (overlay / "NoGraphicsAPI/shader.slang").resolve()
+    patched = (scratch / OVERLAY_FILE).resolve()
     paths = {source.relative_to(root).as_posix()}
     for dependency in dependencies:
         resolved = (root / dependency).resolve()
@@ -163,13 +161,13 @@ def cook_locked(
     root: Path,
     settings: Settings,
     target: str,
-    cache: ShaderCache,
+    output_dir: Path,
     backend: Backend,
     snapshot: Snapshot,
-    overlay: Path,
     scratch: Path,
     parallelism: int,
 ) -> Path:
+    cache = ShaderCache(output_dir, backend.extension)
     source_root = root / settings.source_root
     recipe = [
         SCHEMA,
@@ -179,8 +177,9 @@ def cook_locked(
         [path.as_posix() for path in settings.include_roots],
     ]
     recipe_key = fingerprint([recipe, sorted(snapshot.inputs)])
+    discovery_key = fingerprint([recipe, snapshot.modules, snapshot.inputs])
     discovery = cache.cache / "discovery.json"
-    entries = discover(backend, source_root, snapshot, recipe, scratch, discovery)
+    entries = discover(backend, source_root, snapshot, discovery_key, scratch, discovery)
     artifacts: dict[str, Artifact] = {}
     pending: list[Job] = []
     for entry in entries:
@@ -212,13 +211,13 @@ def cook_locked(
     write_json(
         discovery,
         {
-            "key": fingerprint([recipe, snapshot.modules, snapshot.inputs]),
+            "key": discovery_key,
             "entries": [asdict(entry) for entry in entries],
         },
     )
     for job, output in compiled:
         dependencies = dependency_paths(
-            root, overlay, source_root / job.entry.module, output.dependencies
+            root, scratch, source_root / job.entry.module, output.dependencies
         )
         key = cache.job_key(snapshot.inputs, dependencies, job.recipe)
         if key is None:
@@ -232,19 +231,7 @@ def cook_locked(
     if errors:
         raise ToolError("\n\n".join(errors))
 
-    package = []
-    for entry in entries:
-        artifact = artifacts[entry.id]
-        package.append(
-            PackageEntry(
-                entry.id,
-                entry.stage,
-                artifact.entry,
-                cache.blob(artifact.sha256).as_posix(),
-                artifact.sha256,
-            )
-        )
-    generation = cache.publish(target, backend.name, package)
+    generation = cache.publish(target, backend.name, entries, artifacts)
     print(
         f"Shaders: {len(compiled)} compiled, {len(entries) - len(compiled)} cached", file=sys.stderr
     )
@@ -273,11 +260,10 @@ def cook(target: str, output: Path, slang: str, parallelism: int) -> Path:
                 settings.sdk,
                 settings.deployment_target,
                 settings.metal_standard,
-                (includes[0], overlay, *includes[1:]),
+                (overlay, *includes),
             )
-            cache = ShaderCache(output, backend.extension)
             return cook_locked(
-                ROOT, settings, target, cache, backend, snapshot, overlay, scratch, parallelism
+                ROOT, settings, target, output, backend, snapshot, scratch, parallelism
             )
 
 
@@ -293,8 +279,11 @@ def main() -> int:
     if args.jobs < 1:
         parser.error("--jobs must be positive")
 
-    def execute() -> int:
+    try:
         print(cook(args.target, args.output, args.slangc, args.jobs))
-        return 0
-
-    return cli(execute)
+    except (ToolError, OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0

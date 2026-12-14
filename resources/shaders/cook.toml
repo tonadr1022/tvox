@@ -1,6 +1,5 @@
 source_root = "resources/shaders/passes"
 include_roots = [
-    "src",
     "third_party/NoGraphicsAPI/include",
     "third_party/NoGraphicsAPI/utility/include",
 ]

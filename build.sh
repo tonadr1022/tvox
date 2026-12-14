@@ -25,10 +25,6 @@ if [[ -n "$jobs" && ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
-if ((print_product)); then
-  exec 3>&1 1>&2
-fi
-
 cd "$root"
 build_dir="$root/build/$preset"
 product="$build_dir/src/tvox"
@@ -39,25 +35,30 @@ if [[ "$preset" == Xcode ]]; then
   product="$build_dir/src/$config/tvox"
 fi
 
-if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
-  cmake --preset "$preset"
-elif [[ "$preset" == Xcode ]]; then
-  # Open a fresh target graph after CMake regenerates the Xcode project.
-  "${command[@]}" --target ZERO_CHECK
-fi
+build_native() {
+  if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
+    cmake --preset "$preset"
+  elif [[ "$preset" == Xcode ]]; then
+    # Open a fresh target graph after CMake regenerates the Xcode project.
+    "${command[@]}" --target ZERO_CHECK
+  fi
 
-if [[ -n "$jobs" ]]; then
-  command+=(--parallel "$jobs")
-fi
-"${command[@]}" --target tvox
+  if [[ -n "$jobs" ]]; then
+    command+=(--parallel "$jobs")
+  fi
+  "${command[@]}" --target tvox
 
-if [[ -f "$build_dir/compile_commands.json" ]]; then
-  ln -sfn "$build_dir" "$root/build/active"
-fi
+  if [[ -f "$build_dir/compile_commands.json" ]]; then
+    ln -sfn "$build_dir" "$root/build/active"
+  fi
+}
 
 if ((print_product)); then
+  build_native >&2
   if [[ "$(uname -s)" == Darwin ]]; then
     product+=.app
   fi
-  printf '%s\n' "$product" >&3
+  printf '%s\n' "$product"
+else
+  build_native
 fi

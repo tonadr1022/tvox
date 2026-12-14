@@ -12,19 +12,21 @@ if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then
   usage
   exit 0
 fi
-if (($# == 0)); then
-  usage >&2
-  exit 2
-fi
-output="$1"
-shift
-if (($#)); then
-  if [[ "$#" != 2 || "$1" != --identity || -z "${2:-}" ]]; then
+case "$#" in
+  1) ;;
+  3)
+    if [[ "$2" != --identity || -z "$3" ]]; then
+      usage >&2
+      exit 2
+    fi
+    identity="$3"
+    ;;
+  *)
     usage >&2
     exit 2
-  fi
-  identity="$2"
-fi
+    ;;
+esac
+output="$1"
 if [[ "$(uname -s)" != Darwin ]]; then
   printf '%s\n' 'App bundle packaging requires macOS' >&2
   exit 1

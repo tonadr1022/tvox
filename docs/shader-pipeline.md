@@ -11,7 +11,7 @@ Move shader discovery, compilation, caching, and publication into the `tvox-shad
 | Build and release scripts | Invoke the cooker for local runs and CI. Stage a completed package in the release bundle before final signing. |
 | Renderer and RHI | The renderer resolves shader IDs and creates pipelines. The RHI consumes bytecode and creates native pipeline objects. |
 
-CMake builds the executable and its native dependencies. A CMake convenience target can forward to the cooker with the same arguments as the CLI. CMake configuration can run without Slang or a cooked package.
+CMake builds the executable and its native dependencies. Configure and build independently of Slang or a cooked package. Use `./scripts/compile-shaders.sh` for a shader-only build.
 
 ## Repository tooling
 
@@ -22,7 +22,7 @@ CMake builds the executable and its native dependencies. A CMake convenience tar
 
 - Check in a small TOML configuration for shader roots, ordered include roots, and target profiles. Keep entry declarations in Slang. Derive the shader ID from the module’s root-relative path and entry name. Put stage in the package metadata. Support one default variant initially and add named, explicitly enumerated define sets when a pass needs permutations.
 - Use Slang reflection for discovery with the target’s preprocessing settings. Cache discovery by a fingerprint of the shader source and include trees, toolchain, and settings. For the first version, an edit can trigger a scan of every pass, since reflection-only invocations don’t currently emit usable depfiles in this project. Measure that scan separately from native compilation.
-- Compile one job per shader ID and target. Move the existing Metal lowering and library creation sequence into the Metal backend. Preserve the ordered include paths, layout flags, deployment target, and patched NoGraphicsAPI include used today. Prepare the overlay in the cooker’s workspace so the shader tool can run on its own.
+- Compile one job per shader ID and target. The Metal backend owns lowering and library creation, including layout flags and the deployment target. Search the cooker’s patched NoGraphicsAPI overlay before the configured shader include roots.
 
 ## Incremental builds and publication
 
@@ -35,12 +35,12 @@ CMake builds the executable and its native dependencies. A CMake convenience tar
 
 - `./scripts/compile-shaders.sh` becomes a thin wrapper around the cooker. It needs a target and an output root, with defaults for local Metal development. It can run before or independently of a C++ build.
 - `./build_run.sh` builds the executable, cooks or reuses the current development package, and passes the selected generation to the renderer through a `--shader-package` override. Restart to load a new generation in the first release. Slang source edits keep the C++ build up to date without regenerating a header.
-- `./scripts/package.sh <output.app>` copies one complete generation into the staged app’s `Resources/shaders` before signing. The renderer uses that location by default and validates the manifest version, target, and required entries before creating pipelines. Keep shader binaries and paths inside the selected package. Replace `Artifacts.hpp` with stable shader IDs at the pipeline call sites.
+- `./scripts/package.sh <output.app>` copies one complete generation into the staged app’s `Resources/shaders` before signing. The renderer uses that location by default and validates the manifest version, target, and required shader IDs before creating pipelines. Keep shader binaries and paths inside the selected package.
 
 ## Migration and acceptance
 
 1. **Prove the cooker independently.** Cook the current Metal entries from a clean checkout without configuring CMake. Compare the entry names and stages against the current set.
-2. **Switch local and release workflows together.** Add the runtime package loader and development override, wire the scripts, and remove `src/Shaders.cmake`, generated C++ shader declarations, and the bundle’s per-entry copy and prune rules. Verify the staged bundle creates the Forward, PostProcess, and ImGui pipelines from its own package.
+2. **Verify runtime and release loading.** Check the development package override and verify the staged bundle creates the Forward, PostProcess, and ImGui pipelines from its own package.
 3. **Gate the cutover in CI.** Check that a warm cook launches zero native compiler jobs, editing `post_process_shared.h` rebuilds only its two stages, and adding, renaming, or removing an entry updates the manifest. Exercise deleted dependencies, toolchain changes, corrupt cache entries, and failed or interrupted publication. Run a 200-frame smoke test with the bundled Cube and verify that shader-only edits neither reconfigure CMake nor rebuild the executable.
 
 Defer live reload until the package flow is stable. The next step is to watch published generations in development, build replacement pipelines before swapping at a frame boundary, and retire old pipelines after the last GPU submission that used them completes.
