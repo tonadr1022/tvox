@@ -19,6 +19,7 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <imgui.h>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +31,11 @@ constexpr auto depth_format = gpu::Format::d32_float;
 constexpr auto display_format = gpu::Format::bgra8_unorm;
 } // namespace
 
-void Renderer::create_graphics_pipelines(const std::filesystem::path& shader_root) {
+void Renderer::DestroyPipeline::operator()(gpu::PSO* pipeline) const {
+  gpu::destroy_pso(pipeline);
+}
+
+Renderer::Pipelines Renderer::create_graphics_pipelines(const std::filesystem::path& shader_root) {
   const ShaderPackage package{shader_root};
   const auto task = package.load("meshlet:task_main", "amplification", MESHLET_TASK_GROUP_SIZE);
   const auto mesh = package.load("meshlet:mesh_main", "mesh", MESHLET_TASK_GROUP_SIZE);
@@ -42,9 +47,13 @@ void Renderer::create_graphics_pipelines(const std::filesystem::path& shader_roo
 
   using enum gpu::BlendFactor;
 
-  const auto install = [this](Pipeline id, const char* name, const char* kind, gpu::PSO* pipeline) {
-    FATAL_IF(!pipeline, "Failed to create {} pipeline {}", kind, name);
-    pipelines_[static_cast<size_t>(id)] = pipeline;
+  Pipelines pipelines;
+  const auto install = [&pipelines](Pipeline id, const char* name, const char* kind,
+                                    gpu::PSO* pipeline) {
+    if (!pipeline) {
+      throw std::runtime_error(std::format("Failed to create {} pipeline {}", kind, name));
+    }
+    pipelines[static_cast<size_t>(id)].reset(pipeline);
     LINFO("Created {} pipeline {}", kind, name);
   };
 
@@ -67,7 +76,27 @@ void Renderer::create_graphics_pipelines(const std::filesystem::path& shader_roo
                                        .blend = {.enabled = true,
                                                  .color = {source_alpha, one_minus_source_alpha},
                                                  .alpha = {one, one_minus_source_alpha}}}}}));
+  return pipelines;
 }
+
+#ifdef TVOX_SOURCE_DIR
+void Renderer::reload_graphics_pipelines(const std::filesystem::path& shader_root) {
+  try {
+    auto generation = std::filesystem::canonical(shader_root);
+    if (generation == shader_root_) {
+      LINFO("Shaders are already up to date");
+      return;
+    }
+    auto replacement = create_graphics_pipelines(generation);
+    gpu::wait_idle(device_);
+    pipelines_ = std::move(replacement);
+    shader_root_ = std::move(generation);
+    LINFO("Reloaded shader pipelines");
+  } catch (const std::exception& error) {
+    LERROR("Cannot reload shaders: {}. Keeping the current shaders", error.what());
+  }
+}
+#endif
 
 Renderer::Renderer(const InitInfo& info)
     : device_(info.device),
@@ -85,7 +114,10 @@ Renderer::Renderer(const InitInfo& info)
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
 
-  create_graphics_pipelines(info.shader_root);
+  pipelines_ = create_graphics_pipelines(info.shader_root);
+#ifdef TVOX_SOURCE_DIR
+  shader_root_ = info.shader_root;
+#endif
 
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
@@ -110,9 +142,7 @@ Renderer::~Renderer() {
     gpu::destroy_gpu_heap(frame.scratch);
     frame = {};
   }
-  for (auto*& pipeline : pipelines_) {
-    gpu::destroy_pso(std::exchange(pipeline, nullptr));
-  }
+  pipelines_ = {};
   gpu::destroy_render_view(std::exchange(color_, nullptr));
   gpu::destroy_render_view(std::exchange(depth_, nullptr));
   scene_color_ = {};

@@ -40,7 +40,7 @@ if [[ "$output" != *.app || -e "$output" || -L "$output" ]]; then
 fi
 
 generation="$("$root/scripts/compile-shaders.sh")"
-product="$("$root/build.sh" --print-product)"
+product="$("$root/build.sh" --preset Distribution --print-product)"
 parent="$(dirname "$output")"
 mkdir -p "$parent"
 scratch="$(mktemp -d "$parent/.tvox-package.XXXXXX")"
@@ -53,6 +53,9 @@ rm -rf -- "$shaders"
 ditto "$generation" "$shaders"
 
 sign=(codesign --force --sign "$identity")
+if [[ "$identity" != - ]]; then
+  sign+=(--options runtime --timestamp)
+fi
 for library in "$staged/Contents/Frameworks/"*.dylib; do
   if [[ -f "$library" && ! -L "$library" ]]; then
     "${sign[@]}" "$library"
@@ -65,5 +68,9 @@ if [[ -e "$output" || -L "$output" ]]; then
   printf 'Package output became occupied: %s\n' "$output" >&2
   exit 1
 fi
-mv -- "$staged" "$output"
+mv -n -- "$staged" "$parent/"
+if [[ -e "$staged" ]]; then
+  printf 'Package output became occupied: %s\n' "$output" >&2
+  exit 1
+fi
 printf '%s\n' "$output"

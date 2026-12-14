@@ -48,6 +48,9 @@ public:
   // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
   void on_imgui();
+#ifdef TVOX_SOURCE_DIR
+  void reload_graphics_pipelines(const std::filesystem::path& shader_root);
+#endif
 
 private:
   struct Frame {
@@ -75,7 +78,6 @@ private:
                            const ImportedModel& model, std::span<const glm::vec3> positions);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const glm::mat4& view_projection) const;
-  void create_graphics_pipelines(const std::filesystem::path& shader_root);
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
@@ -101,11 +103,20 @@ private:
   } stats_;
 
   enum class Pipeline : size_t { Forward, PostProcess, ImGui, Count };
+  struct DestroyPipeline {
+    void operator()(gpu::PSO* pipeline) const;
+  };
+  using Pipelines =
+      std::array<std::unique_ptr<gpu::PSO, DestroyPipeline>, static_cast<size_t>(Pipeline::Count)>;
 
-  std::array<gpu::PSO*, static_cast<size_t>(Pipeline::Count)> pipelines_{};
+  Pipelines create_graphics_pipelines(const std::filesystem::path& shader_root);
+  Pipelines pipelines_{};
+#ifdef TVOX_SOURCE_DIR
+  std::filesystem::path shader_root_;
+#endif
 
   gpu::PSO* get_pipeline(Pipeline id) const {
-    return pipelines_[static_cast<size_t>(id)];
+    return pipelines_[static_cast<size_t>(id)].get();
   }
 };
 } // namespace gfx

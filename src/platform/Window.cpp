@@ -14,6 +14,7 @@ void Window::init() {
 
   window_ = SDL_CreateWindow("TVOX", 1280, 720, window_flags);
   FATAL_IF(!window_, "SDL_CreateWindow failed: {}", SDL_GetError());
+  SDL_RaiseWindow(window_);
 }
 
 void Window::shutdown() {

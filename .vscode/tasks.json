@@ -14,6 +14,27 @@
       "options": {
         "cwd": "${workspaceFolder}",
         "env": {
+          "TVOX_BUILD_CONFIG": "Debug"
+        }
+      },
+      "presentation": {
+        "reveal": "always"
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Build and run scene (Release)",
+      "type": "process",
+      "command": "${workspaceFolder}/build_run.sh",
+      "args": [
+        "--project",
+        "${workspaceFolder}/resources",
+        "--scene",
+        "scene.toml"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
           "TVOX_BUILD_CONFIG": "Release"
         }
       },
@@ -82,27 +103,45 @@
     },
     {
       "label": "CMake: build (Debug)",
-      "type": "shell",
-      "command": "cmake",
-      "args": ["--build", "${workspaceFolder}/build/Debug"],
+      "type": "process",
+      "command": "${workspaceFolder}/build.sh",
+      "args": ["--preset", "Debug"],
       "group": "build",
       "problemMatcher": ["$gcc"]
     },
     {
       "label": "CMake: build (Release)",
-      "type": "shell",
-      "command": "cmake",
-      "args": ["--build", "${workspaceFolder}/build/Release"],
+      "type": "process",
+      "command": "${workspaceFolder}/build.sh",
+      "args": ["--preset", "Release"],
       "group": "build",
       "problemMatcher": ["$gcc"]
     },
     {
       "label": "CMake: build (DebugASan)",
-      "type": "shell",
-      "command": "cmake",
-      "args": ["--build", "${workspaceFolder}/build/DebugASan"],
+      "type": "process",
+      "command": "${workspaceFolder}/build.sh",
+      "args": ["--preset", "DebugASan"],
       "group": "build",
       "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Cook shaders",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/compile-shaders.sh",
+      "args": ["--output", "${workspaceFolder}/build/shaders"]
+    },
+    {
+      "label": "Prepare Debug launch",
+      "dependsOn": ["CMake: build (Debug)", "Cook shaders"]
+    },
+    {
+      "label": "Prepare Release launch",
+      "dependsOn": ["CMake: build (Release)", "Cook shaders"]
+    },
+    {
+      "label": "Prepare ASan/UBSan launch",
+      "dependsOn": ["CMake: build (DebugASan)", "Cook shaders"]
     }
   ]
 }

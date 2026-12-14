@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-preset="${TVOX_BUILD_CONFIG:-Release}"
+preset="${TVOX_BUILD_CONFIG:-Debug}"
 jobs=
 print_product=0
 
@@ -36,7 +36,7 @@ if [[ "$preset" == Xcode ]]; then
 fi
 
 build_native() {
-  if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
+  if [[ ! -f "$build_dir/CMakeCache.txt" || "$preset" == Distribution ]]; then
     cmake --preset "$preset"
   elif [[ "$preset" == Xcode ]]; then
     # Open a fresh target graph after CMake regenerates the Xcode project.
@@ -48,7 +48,7 @@ build_native() {
   fi
   "${command[@]}" --target tvox
 
-  if [[ -f "$build_dir/compile_commands.json" ]]; then
+  if [[ "$preset" != Distribution && -f "$build_dir/compile_commands.json" ]]; then
     ln -sfn "$build_dir" "$root/build/active"
   fi
 }

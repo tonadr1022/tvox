@@ -11,6 +11,7 @@
 
 #include "glm/ext/vector_float3.hpp"
 #include "graphics/Renderer.hpp"
+#include "graphics/ShaderPackage.hpp"
 #include "platform/Window.hpp"
 
 #include <algorithm>
@@ -20,6 +21,10 @@
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <optional>
+
+#ifdef TVOX_SOURCE_DIR
+#include "SDL3/SDL_process.h"
+#endif
 
 App::App(const std::filesystem::path& shader_root) {
 #ifdef __APPLE__
@@ -60,6 +65,14 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
   auto previous_frame = std::chrono::steady_clock::now();
   uint8_t mouse_look_button{};
 
+#ifdef TVOX_SOURCE_DIR
+  const auto shader_cache = gfx::shader_cache_directory();
+  const auto cache_arg = shader_cache.string();
+  const char* cook_args[] = {TVOX_SOURCE_DIR "/scripts/compile-shaders.sh", "--output",
+                             cache_arg.c_str(), nullptr};
+  scoped_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> shader_cook{nullptr, SDL_DestroyProcess};
+#endif
+
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
@@ -70,6 +83,18 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
         shutdown_requested = true;
         continue;
       }
+#ifdef TVOX_SOURCE_DIR
+      case SDL_EVENT_KEY_DOWN:
+        if (event.key.scancode == SDL_SCANCODE_F5 && !event.key.repeat && !shader_cook) {
+          shader_cook.reset(SDL_CreateProcess(cook_args, false));
+          if (shader_cook) {
+            LINFO("Cooking changed shaders");
+          } else {
+            LERROR("Cannot start the shader cooker: {}", SDL_GetError());
+          }
+        }
+        break;
+#endif
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (!imgui_ui_.wants_mouse() &&
             (event.button.button == SDL_BUTTON_RIGHT ||
@@ -96,6 +121,18 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
         continue;
       }
     }
+
+#ifdef TVOX_SOURCE_DIR
+    int cook_status{};
+    if (shader_cook && SDL_WaitProcess(shader_cook.get(), false, &cook_status)) {
+      shader_cook.reset();
+      if (cook_status == 0) {
+        renderer_->reload_graphics_pipelines(shader_cache / "active");
+      } else {
+        LERROR("Shader cook failed (status {}). Keeping the current shaders", cook_status);
+      }
+    }
+#endif
 
     const bool* keys = SDL_GetKeyboardState(nullptr);
     const auto now = std::chrono::steady_clock::now();

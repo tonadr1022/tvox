@@ -8,12 +8,12 @@
             "program": "${workspaceFolder}/build/Debug/src/tvox",
             "osx": { "program": "${workspaceFolder}/build/Debug/src/tvox.app/Contents/MacOS/tvox" },
             "args": ["--project", "resources"],
-            "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
-            "environment": [],
-            "externalConsole": false,
-            "MIMode": "gdb",
-            "preLaunchTask": "CMake: build (Debug)"
+            "env": {
+                "TVOX_SHADER_OUTPUT": "${workspaceFolder}/build/shaders",
+                "TVOX_SHADER_PACKAGE": "${workspaceFolder}/build/shaders/active"
+            },
+            "preLaunchTask": "Prepare Debug launch"
         },
         {
             "name": "Release (CMake)",
@@ -21,13 +21,12 @@
             "request": "launch",
             "program": "${workspaceFolder}/build/Release/src/tvox",
             "osx": { "program": "${workspaceFolder}/build/Release/src/tvox.app/Contents/MacOS/tvox" },
-            "args": [],
-            "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
-            "environment": [],
-            "externalConsole": false,
-            "MIMode": "gdb",
-            "preLaunchTask": "CMake: build (Release)"
+            "env": {
+                "TVOX_SHADER_OUTPUT": "${workspaceFolder}/build/shaders",
+                "TVOX_SHADER_PACKAGE": "${workspaceFolder}/build/shaders/active"
+            },
+            "preLaunchTask": "Prepare Release launch"
         },
         {
             "name": "Debug ASan/UBSan",
@@ -35,22 +34,14 @@
             "request": "launch",
             "program": "${workspaceFolder}/build/DebugASan/src/tvox",
             "osx": { "program": "${workspaceFolder}/build/DebugASan/src/tvox.app/Contents/MacOS/tvox" },
-            "args": [],
-            "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
-            "environment": [
-                {
-                    "name": "ASAN_OPTIONS",
-                    "value": "detect_leaks=1:halt_on_error=1"
-                },
-                {
-                    "name": "UBSAN_OPTIONS",
-                    "value": "print_stacktrace=1:halt_on_error=1"
-                }
-            ],
-            "externalConsole": false,
-            "MIMode": "gdb",
-            "preLaunchTask": "CMake: build (DebugASan)"
+            "env": {
+                "TVOX_SHADER_OUTPUT": "${workspaceFolder}/build/shaders",
+                "TVOX_SHADER_PACKAGE": "${workspaceFolder}/build/shaders/active",
+                "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1",
+                "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+            },
+            "preLaunchTask": "Prepare ASan/UBSan launch"
         }
     ]
 }

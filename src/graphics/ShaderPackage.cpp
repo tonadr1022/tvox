@@ -2,6 +2,7 @@
 
 #include "core/FileIo.hpp"
 
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <stdexcept>
@@ -22,6 +23,13 @@ std::string required_string(const toml::table& table, std::string_view key) {
 }
 
 } // namespace
+
+#ifdef TVOX_SOURCE_DIR
+std::filesystem::path shader_cache_directory() {
+  const char* output = std::getenv("TVOX_SHADER_OUTPUT");
+  return output && *output ? output : TVOX_SOURCE_DIR "/build/shaders";
+}
+#endif
 
 gpu::ShaderStage ShaderCode::stage() const {
   return {.code = {bytes.data(), bytes.size()},

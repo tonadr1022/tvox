@@ -110,13 +110,15 @@ class ShaderCache:
         generations = self.output / "generations"
         generations.mkdir(exist_ok=True)
         generation = generations / digest
-        current = self.output / "current"
-        active = current.read_bytes() if current.is_file() else b""
-        active_name = active.decode("ascii", errors="replace").strip()
-        if re.fullmatch(rf"{digest}(?:-[0-9a-f]{{32}})?", active_name):
-            active_generation = generations / active_name
-            if package_matches(active_generation, manifest, blobs):
-                return active_generation
+        active = self.output / "active"
+        if active.is_symlink():
+            target_path = active.readlink()
+            if target_path.parent == Path("generations") and re.fullmatch(
+                rf"{digest}(?:-[0-9a-f]{{32}})?", target_path.name
+            ):
+                active_generation = self.output / target_path
+                if package_matches(active_generation, manifest, blobs):
+                    return active_generation
 
         if generation.exists() and not package_matches(generation, manifest, blobs):
             # Preserve the immutable generation if a reader still holds its path.
@@ -129,7 +131,10 @@ class ShaderCache:
                     shutil.copyfile(self.cache / blob, staged / blob)
                 (staged / "manifest.toml").write_bytes(manifest)
                 staged.rename(generation)
-        atomic_write(current, f"{generation.name}\n".encode())
+        with TemporaryDirectory(dir=self.output) as scratch:
+            link = Path(scratch) / "active"
+            link.symlink_to(generation.relative_to(self.output))
+            link.replace(active)
         return generation
 
 

@@ -1,9 +1,11 @@
 #include "App.hpp"
 #include "core/FileIo.hpp"
+#include "graphics/ShaderPackage.hpp"
 #include "scene/Scene.hpp"
 
 #include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -93,7 +95,7 @@ int main(int argc, char* argv[]) try {
     const auto project_root = args->project_path.empty()
                                   ? core::resource_path("project")
                                   : std::filesystem::absolute(args->project_path);
-    const auto default_scene = args->project_path.empty() ? "scenes/cube.toml" : "scene.toml";
+    const char* default_scene = args->project_path.empty() ? "scenes/cube.toml" : "scene.toml";
     const auto scene_path =
         args->scene_path.empty() ? std::filesystem::path{default_scene} : args->scene_path;
     auto loaded_scene = scene::load_scene(project_root, scene_path);
@@ -104,9 +106,30 @@ int main(int argc, char* argv[]) try {
     instances = std::move(*loaded_scene);
   }
 
-  const auto shader_root =
-      args->shader_package.empty() ? core::resource_path("shaders") : args->shader_package;
-  App app{shader_root};
+  auto shader_root = args->shader_package;
+  if (shader_root.empty()) {
+    const char* package = std::getenv("TVOX_SHADER_PACKAGE");
+    if (package && *package) {
+      shader_root = package;
+    } else {
+#ifdef TVOX_SOURCE_DIR
+      shader_root = gfx::shader_cache_directory() / "active";
+#else
+      shader_root = core::resource_path("shaders");
+#endif
+    }
+  }
+  std::error_code shader_error;
+  const auto generation = std::filesystem::canonical(shader_root, shader_error);
+  if (shader_error ||
+      !std::filesystem::is_regular_file(generation / "manifest.toml", shader_error)) {
+    std::cerr << "No shader package at " << shader_root << '\n';
+#ifdef TVOX_SOURCE_DIR
+    std::cerr << "Run ./scripts/compile-shaders.sh to prepare the development cache.\n";
+#endif
+    return 1;
+  }
+  App app{generation};
   if (auto result = app.load_scene(instances); !result) {
     std::cerr << result.error() << '\n';
     return 1;

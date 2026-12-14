@@ -91,12 +91,17 @@ def entries(path: Path) -> dict[str, dict[str, str]]:
 
 def test_warm_and_shared_header(fixture: Fixture) -> None:
     first = fixture.cook()
+    active = fixture.output / "active"
+    assert active.readlink() == Path("generations") / first.name
+    pinned = active.resolve(strict=True)
     assert len(fixture.backend.compiles) == 3
     assert fixture.cook() == first
     assert fixture.backend.compiles == fixture.backend.reflections == []
     (fixture.passes / "post.h").write_text("updated layout")
     second = fixture.cook()
     assert second != first
+    assert active.resolve(strict=True) == second
+    assert pinned == first and (pinned / "manifest.toml").is_file()
     assert set(fixture.backend.compiles) == {"post:vs_main", "post:fs_main"}
     assert entries(first)["basic:compute_main"] == entries(second)["basic:compute_main"]
 
@@ -110,16 +115,16 @@ def test_entry_changes_and_include_removal(fixture: Fixture) -> None:
     second = fixture.cook()
     assert set(entries(first)) == {"post:vs_main", "post:fs_main", "basic:compute_main"}
     assert set(entries(second)) == {"post:vs_main", "post:fragment", "add:new_entry"}
-    assert (fixture.output / "current").read_text().strip() == second.name
+    assert (fixture.output / "active").resolve(strict=True) == second
 
 
-def test_failure_keeps_current_and_reuses_successful_jobs(fixture: Fixture) -> None:
+def test_failure_keeps_active_and_reuses_successful_jobs(fixture: Fixture) -> None:
     first = fixture.cook()
     (fixture.passes / "post.h").write_text("changed")
     fixture.backend.fail = "fs_main"
     with pytest.raises(ToolError, match="post:fs_main"):
         fixture.cook()
-    assert (fixture.output / "current").read_text().strip() == first.name
+    assert (fixture.output / "active").resolve(strict=True) == first
     fixture.backend.fail = None
     assert fixture.cook() != first
     assert fixture.backend.compiles == ["post:fs_main"]
@@ -132,7 +137,7 @@ def test_input_changes_during_compile_discard_results(fixture: Fixture) -> None:
     fixture.backend.change = header
     with pytest.raises(ToolError, match="inputs changed"):
         fixture.cook()
-    assert (fixture.output / "current").read_text().strip() == first.name
+    assert (fixture.output / "active").resolve(strict=True) == first
     fixture.backend.change = None
     assert fixture.cook() != first
     assert set(fixture.backend.compiles) == {"post:vs_main", "post:fs_main"}
@@ -156,7 +161,7 @@ def test_tool_and_cache_changes(fixture: Fixture) -> None:
     assert fixture.cook() == repaired
 
 
-def test_incomplete_publication_keeps_current(
+def test_incomplete_publication_keeps_active(
     fixture: Fixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     last = fixture.cook()
@@ -169,7 +174,7 @@ def test_incomplete_publication_keeps_current(
     monkeypatch.setattr(shutil, "copyfile", interrupt)
     with pytest.raises(OSError, match="publication interrupted"):
         fixture.cook()
-    assert (fixture.output / "current").read_text().strip() == last.name
+    assert (fixture.output / "active").resolve(strict=True) == last
     assert list((fixture.output / "generations").iterdir()) == [last]
     monkeypatch.setattr(shutil, "copyfile", copyfile)
     assert fixture.cook() != last

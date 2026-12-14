@@ -32,6 +32,13 @@
       }
     },
     {
+      "name": "Distribution",
+      "inherits": "Release",
+      "cacheVariables": {
+        "TVOX_DEVELOPMENT": "OFF"
+      }
+    },
+    {
       "name": "RelWithDebInfo",
       "inherits": "default",
       "cacheVariables": {

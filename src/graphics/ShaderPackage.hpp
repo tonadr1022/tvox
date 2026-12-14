@@ -11,6 +11,10 @@
 
 namespace gfx {
 
+#ifdef TVOX_SOURCE_DIR
+std::filesystem::path shader_cache_directory();
+#endif
+
 struct ShaderCode {
   std::vector<std::byte> bytes;
   std::string entry;

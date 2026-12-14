@@ -1,5 +1,3 @@
 build/
 .venv/
 __pycache__/
-third_party/shader_libs/bin/*.dylib
-resources/shader_cache/
