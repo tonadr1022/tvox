@@ -1,46 +1,18 @@
-# Standalone shader cooker
+# Shader pipeline
 
-Move shader discovery, compilation, caching, and publication into the `tvox-shaders` command in the `tools/tvox_tools` Python package. It should work from a source checkout before a CMake build directory exists. Start with macOS Metal and preserve the existing shader ABI. Keep the backend boundary explicit so Vulkan can add its own compiler and validation once its shaders build.
+The uv-managed cooker owns discovery, compilation, caching, and publication for Metal. CMake builds the native app independently. The renderer resolves shader IDs and passes cooked bytecode to the RHI.
 
-## Ownership
+## Everyday use
 
-| Component | Responsibility |
-| --- | --- |
-| Shader source | Declare entry points with Slang’s `[shader(...)]` attributes. |
-| Cooker | Discover entries, resolve target settings, compile in parallel, track dependencies, and publish a versioned shader package. |
-| Build and release scripts | Invoke the cooker for local runs and CI. Stage a completed package in the release bundle before final signing. |
-| Renderer and RHI | The renderer resolves shader IDs and creates pipelines. The RHI consumes bytecode and creates native pipeline objects. |
+- Run `./scripts/compile-shaders.sh` to cook shaders without configuring CMake. It prints the generation directory and defaults to `build/shaders`.
+- Run `./build_run.sh` to build, cook, and launch. Use `--shader-package <directory>` to select an existing generation. Restart after cooking to load changes.
+- Run `./scripts/package.sh <output.app>` to embed a complete generation in `Contents/Resources/shaders` before signing. See [Building on macOS](build.md) for setup and tooling commands.
 
-CMake builds the executable and its native dependencies. Configure and build independently of Slang or a cooked package. Use `./scripts/compile-shaders.sh` for a shader-only build.
+## Invariants
 
-## Repository tooling
+- **Slang declares entry points.** Use `[shader(...)]` in `resources/shaders/passes`. IDs are `<module path without .slang>:<function>`, such as `meshlet:task_main`. The manifest records the stage and native export name. Keep target settings and ordered include roots in [cook.toml](../resources/shaders/cook.toml). The temporary NoGraphicsAPI overlay takes precedence.
+- **Discovery and compilation are cached separately.** An edit can rescan all passes. Native jobs use Slang’s transitive depfiles, content hashes, target flags, and compiler and SDK identities. A hit requires a valid record and blob. Adding or removing an input file can invalidate all jobs because include resolution may change. Slang-only edits leave the native build up to date.
+- **Publish complete, immutable generations.** Serialize cooks sharing an output directory and recheck inputs before publication. Atomically replace `current` only after the manifest and blobs are ready. Failed or interrupted cooks leave the previous package usable.
+- **Validate before creating pipelines.** The renderer checks the package schema, target, and required IDs and stages. Blob paths stay inside the selected package.
 
-- Use one uv project with a checked-in `pyproject.toml` and `uv.lock`. Install CLI entry points through the package and run them with `uv run --locked`. Use Ruff for formatting and linting, ty for type checking, and pytest for pipeline regression tests.
-- Keep native build, launch, release staging, and clang-tidy orchestration in shell. `./build.sh` builds the executable independently of uv. `./build_run.sh` uses it, invokes the Python cooker through `scripts/compile-shaders.sh`, and opens the app in the foreground through macOS LaunchServices.
-
-## Discovery and compilation
-
-- Check in a small TOML configuration for shader roots, ordered include roots, and target profiles. Keep entry declarations in Slang. Derive the shader ID from the module’s root-relative path and entry name. Put stage in the package metadata. Support one default variant initially and add named, explicitly enumerated define sets when a pass needs permutations.
-- Use Slang reflection for discovery with the target’s preprocessing settings. Cache discovery by a fingerprint of the shader source and include trees, toolchain, and settings. For the first version, an edit can trigger a scan of every pass, since reflection-only invocations don’t currently emit usable depfiles in this project. Measure that scan separately from native compilation.
-- Compile one job per shader ID and target. The Metal backend owns lowering and library creation, including layout flags and the deployment target. Search the cooker’s patched NoGraphicsAPI overlay before the configured shader include roots.
-
-## Incremental builds and publication
-
-- Record the dependencies from each real Slang compile. Key artifacts by the target, entry and stage, effective compiler arguments, hashes of the source and transitive dependencies, compiler and SDK identities, and cooker schema version. Use normalized repository-relative paths for source inputs. Reuse an artifact only if its record and blob are both valid.
-- Rehash known inputs and check that they still exist before a cache hit. When files are added or removed in include roots, conservatively invalidate jobs whose include resolution could have changed. Initially this can mean rebuilding all jobs for that target. This covers a new file shadowing an include without changing the old include’s bytes.
-- Build into a temporary directory using bounded parallelism. Compile failures report the shader ID, target, and compiler diagnostics. Cache successful jobs individually, then publish only a complete package. Serialize cooks that share an output root and recheck the input fingerprint before publication so edits during a cook cannot publish a mixed generation.
-- Publish an immutable generation containing a manifest and its bytecode files. The manifest records the schema version, target, and each shader ID’s stage, native entry name, relative blob path, and digest. Switch a small current-generation file by atomic rename on the same filesystem. A failed or interrupted cook leaves the previous package usable. Old generations can be pruned separately from publication.
-
-## Local iteration and release
-
-- `./scripts/compile-shaders.sh` becomes a thin wrapper around the cooker. It needs a target and an output root, with defaults for local Metal development. It can run before or independently of a C++ build.
-- `./build_run.sh` builds the executable, cooks or reuses the current development package, and passes the selected generation to the renderer through a `--shader-package` override. Restart to load a new generation in the first release. Slang source edits keep the C++ build up to date without regenerating a header.
-- `./scripts/package.sh <output.app>` copies one complete generation into the staged app’s `Resources/shaders` before signing. The renderer uses that location by default and validates the manifest version, target, and required shader IDs before creating pipelines. Keep shader binaries and paths inside the selected package.
-
-## Migration and acceptance
-
-1. **Prove the cooker independently.** Cook the current Metal entries from a clean checkout without configuring CMake. Compare the entry names and stages against the current set.
-2. **Verify runtime and release loading.** Check the development package override and verify the staged bundle creates the Forward, PostProcess, and ImGui pipelines from its own package.
-3. **Gate the cutover in CI.** Check that a warm cook launches zero native compiler jobs, editing `post_process_shared.h` rebuilds only its two stages, and adding, renaming, or removing an entry updates the manifest. Exercise deleted dependencies, toolchain changes, corrupt cache entries, and failed or interrupted publication. Run a 200-frame smoke test with the bundled Cube and verify that shader-only edits neither reconfigure CMake nor rebuild the executable.
-
-Defer live reload until the package flow is stable. The next step is to watch published generations in development, build replacement pipelines before swapping at a frame boundary, and retire old pipelines after the last GPU submission that used them completes.
+For cooker changes, run pytest with `TVOX_TEST_SLANGC` set and run `./build_run.sh --frames 200` on a Metal Mac. The offline test checks zero native jobs on a warm cook and selective rebuilds after a shared-header edit.
