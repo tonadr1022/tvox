@@ -9,6 +9,10 @@ struct MeshletVOut {
   nointerpolation uint32 albedo_idx : TEXCOORD1;
 };
 
+struct MeshletPOut {
+  nointerpolation uint32 material_idx : TEXCOORD2;
+};
+
 groupshared uint s_visible_count;
 groupshared MeshletTaskPayload s_payload;
 
@@ -57,7 +61,8 @@ void task_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
 void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
                in payload MeshletTaskPayload payload,
                out vertices MeshletVOut vertices[MESHLET_MAX_VERTICES],
-               out indices uint3 triangles[MESHLET_MAX_TRIANGLES]) {
+               out indices uint3 triangles[MESHLET_MAX_TRIANGLES],
+               out primitives MeshletPOut primitives[MESHLET_MAX_TRIANGLES]) {
   const uint candidate_idx = payload.candidate_ids[group_idx];
   const MeshletCandidate candidate = g_root.candidates[candidate_idx];
   const MeshletGPUData meshlet = g_root.meshlets[candidate.meshlet_id];
@@ -66,7 +71,6 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
   const MaterialGPUData material = g_root.materials[mesh.material_id];
 
   SetMeshOutputCounts(meshlet.vertex_count, meshlet.triangle_count);
-
   for (uint vertex_idx = thread_idx; vertex_idx < meshlet.vertex_count;
        vertex_idx += MESHLET_TASK_GROUP_SIZE) {
     const uint source_vertex_idx = g_root.meshlet_vertices[meshlet.vertex_offset + vertex_idx];
@@ -84,10 +88,16 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
     const MeshletTriangle triangle =
         g_root.meshlet_triangles[meshlet.triangle_offset + triangle_idx];
     triangles[triangle_idx] = uint3(triangle.x, triangle.y, triangle.z);
+    MeshletPOut output_primitive;
+    output_primitive.material_idx = mesh.material_id;
+    primitives[triangle_idx] = output_primitive;
   }
 }
 
 [shader("fragment")]
-float4 fs_main(MeshletVOut input) : SV_Target0 {
-  return sample_base_color(input.albedo_idx, input.uv);
+float4 fs_main(MeshletVOut input, nointerpolation MeshletPOut primitive_input) : SV_Target0 {
+  const MaterialGPUData material = g_root.materials[primitive_input.material_idx];
+  float4 base_color = sample_base_color(material.albedo_idx, input.uv);
+  // float3 normal = sample_base_color(material.normal_idx, input.uv).xyz;
+  return base_color;
 }
