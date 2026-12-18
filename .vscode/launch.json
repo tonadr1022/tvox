@@ -9,11 +9,7 @@
             "osx": { "program": "${workspaceFolder}/build/Debug/src/tvox.app/Contents/MacOS/tvox" },
             "args": ["--project", "resources"],
             "cwd": "${workspaceFolder}",
-            "env": {
-                "TVOX_SHADER_OUTPUT": "${workspaceFolder}/build/shaders",
-                "TVOX_SHADER_PACKAGE": "${workspaceFolder}/build/shaders/active"
-            },
-            "preLaunchTask": "Prepare Debug launch"
+            "preLaunchTask": "CMake: build (Debug)"
         },
         {
             "name": "Release (CMake)",
@@ -22,11 +18,7 @@
             "program": "${workspaceFolder}/build/Release/src/tvox",
             "osx": { "program": "${workspaceFolder}/build/Release/src/tvox.app/Contents/MacOS/tvox" },
             "cwd": "${workspaceFolder}",
-            "env": {
-                "TVOX_SHADER_OUTPUT": "${workspaceFolder}/build/shaders",
-                "TVOX_SHADER_PACKAGE": "${workspaceFolder}/build/shaders/active"
-            },
-            "preLaunchTask": "Prepare Release launch"
+            "preLaunchTask": "CMake: build (Release)"
         },
         {
             "name": "Debug ASan/UBSan",
@@ -36,12 +28,10 @@
             "osx": { "program": "${workspaceFolder}/build/DebugASan/src/tvox.app/Contents/MacOS/tvox" },
             "cwd": "${workspaceFolder}",
             "env": {
-                "TVOX_SHADER_OUTPUT": "${workspaceFolder}/build/shaders",
-                "TVOX_SHADER_PACKAGE": "${workspaceFolder}/build/shaders/active",
                 "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1",
                 "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
             },
-            "preLaunchTask": "Prepare ASan/UBSan launch"
+            "preLaunchTask": "CMake: build (DebugASan)"
         }
     ]
 }

@@ -68,5 +68,5 @@ jobs:
           set -o pipefail
           ./scripts/package.sh "$RUNNER_TEMP/tvox.app"
           cd "$RUNNER_TEMP"
-          env -u TVOX_SHADER_PACKAGE ./tvox.app/Contents/MacOS/tvox --frames 200 | tee packaged-smoke.log
+          ./tvox.app/Contents/MacOS/tvox --frames 200 | tee packaged-smoke.log
           grep -F 'Presented 200 frames' packaged-smoke.log

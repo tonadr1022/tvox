@@ -5,18 +5,11 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 product="$("$root/build.sh" --print-product)"
 
 hud_default=1
-use_package_override=0
 for arg in "$@"; do
   case "$arg" in
     --frames|--frames=*) hud_default=0 ;;
-    --shader-package) use_package_override=1 ;;
   esac
 done
-
-if ((!use_package_override)) && [[ -z "${TVOX_SHADER_PACKAGE:-}" ]]; then
-  TVOX_SHADER_PACKAGE="$("$root/scripts/compile-shaders.sh")"
-  export TVOX_SHADER_PACKAGE
-fi
 
 if [[ "$product" == *.app ]]; then
   product="$product/Contents/MacOS/tvox"

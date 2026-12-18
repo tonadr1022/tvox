@@ -1,6 +1,5 @@
 #include "App.hpp"
 #include "LaunchOptions.hpp"
-#include "graphics/ShaderPackage.hpp"
 
 #include <exception>
 #include <iostream>
@@ -17,13 +16,7 @@ int main(int argc, char* argv[]) try {
     std::cerr << scene.error() << '\n';
     return 1;
   }
-  const auto shaders = gfx::ShaderPackage::open_for_launch(options->shader_package);
-  if (!shaders) {
-    std::cerr << shaders.error() << '\n';
-    return 1;
-  }
-
-  App app{*shaders};
+  App app;
   if (const auto result = app.load_scene(*scene); !result) {
     std::cerr << result.error() << '\n';
     return 1;

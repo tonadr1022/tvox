@@ -15,6 +15,13 @@ function(tvox_configure_macos_bundle target project_root project_files)
     target_sources(${target} PRIVATE "${asset}")
   endforeach()
 
+  # The cooker tracks transitive dependencies and runs even without native build work.
+  add_custom_target(${target}_shaders
+    COMMAND "${PROJECT_SOURCE_DIR}/scripts/compile-shaders.sh"
+      --stage-resources "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Resources"
+    VERBATIM)
+  add_dependencies(${target} ${target}_shaders)
+
   get_target_property(sdl_type SDL3::SDL3 TYPE)
   if(sdl_type STREQUAL "SHARED_LIBRARY")
     set_target_properties(${target} PROPERTIES

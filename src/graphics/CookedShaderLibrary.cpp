@@ -1,8 +1,7 @@
-#include "ShaderPackage.hpp"
+#include "CookedShaderLibrary.hpp"
 
 #include "core/FileIo.hpp"
 
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <stdexcept>
@@ -23,57 +22,36 @@ std::string required_string(const toml::table& table, std::string_view key) {
   return std::move(*value);
 }
 
+std::string_view stage_name(ShaderStageKind stage) {
+  switch (stage) {
+  case ShaderStageKind::Task:
+    return "amplification";
+  case ShaderStageKind::Mesh:
+    return "mesh";
+  case ShaderStageKind::Vertex:
+    return "vertex";
+  case ShaderStageKind::Fragment:
+    return "fragment";
+  }
+  std::unreachable();
+}
+
 } // namespace
 
-#ifdef TVOX_SOURCE_DIR
-std::filesystem::path development_shader_cache() {
-  const char* output = std::getenv("TVOX_SHADER_OUTPUT");
-  return output && *output ? output : TVOX_SOURCE_DIR "/build/shaders";
-}
-#endif
-
-gpu::ShaderStage ShaderCode::stage() const {
+gpu::ShaderStage ShaderCode::stage() const& {
   return {.code = {bytes.data(), bytes.size()},
           .entry_point = entry.c_str(),
           .threadgroup_size = {threads, 1, 1}};
 }
 
-std::expected<ShaderPackage, std::string>
-ShaderPackage::open(const std::filesystem::path& directory) {
+CookedShaderLibrary::CookedShaderLibrary(const std::filesystem::path& directory) {
   std::error_code error;
-  // Pin the package before opening the manifest and its blobs through the same directory.
-  auto resolved = std::filesystem::canonical(directory, error);
-  if (error || !std::filesystem::is_regular_file(resolved / "manifest.toml", error)) {
-    return std::unexpected(std::format("No shader package at {}", directory.string()));
-  }
-  try {
-    return ShaderPackage{std::move(resolved)};
-  } catch (const std::runtime_error& exception) {
-    return std::unexpected(exception.what());
-  }
-}
-
-std::expected<ShaderPackage, std::string>
-ShaderPackage::open_for_launch(const std::filesystem::path& override_directory) {
-  if (!override_directory.empty()) {
-    return open(override_directory);
-  }
-  if (const char* directory = std::getenv("TVOX_SHADER_PACKAGE"); directory && *directory) {
-    return open(directory);
-  }
-#ifdef TVOX_SOURCE_DIR
-  auto package = open(development_shader_cache() / "active");
-  if (!package) {
-    package.error() += "\nRun ./scripts/compile-shaders.sh to prepare the development cache.";
-  }
-  return package;
-#else
-  return open(core::resource_path("shaders"));
-#endif
-}
-
-ShaderPackage::ShaderPackage(std::filesystem::path directory) : directory_(std::move(directory)) {
+  directory_ = std::filesystem::canonical(directory, error);
   const auto manifest_path = directory_ / "manifest.toml";
+  if (error || !std::filesystem::is_regular_file(manifest_path, error)) {
+    throw std::runtime_error(std::format("Missing cooked shader manifest at {}",
+                                         (directory / "manifest.toml").string()));
+  }
   const auto manifest = toml::parse_file(manifest_path.string());
   if (manifest["schema_version"].value<int>() != 1 ||
       manifest["backend"].value<std::string_view>() != "metal" ||
@@ -110,29 +88,22 @@ ShaderPackage::ShaderPackage(std::filesystem::path directory) : directory_(std::
   }
 }
 
-bool ShaderPackage::has_same_shader(const ShaderPackage& other, std::string_view id) const {
-  const auto entry = entries_.find(id);
-  const auto previous = other.entries_.find(id);
-  return entry != entries_.end() && previous != other.entries_.end() &&
-         entry->second == previous->second;
-}
-
-ShaderCode ShaderPackage::load(std::string_view id, std::string_view expected_stage,
-                               uint32 threads) const {
+ShaderCode CookedShaderLibrary::load(std::string_view id, ShaderStageKind expected_stage,
+                                     uint32 threads) const {
   const auto entry = entries_.find(id);
   if (entry == entries_.end()) {
     throw std::runtime_error(
         std::format("Shader '{}' is missing from {}", id, directory_.string()));
   }
   const auto& metadata = entry->second;
-  if (metadata.stage != expected_stage) {
+  if (metadata.stage != stage_name(expected_stage)) {
     throw std::runtime_error(std::format("Shader '{}' has stage '{}', expected '{}'", id,
-                                         metadata.stage, expected_stage));
+                                         metadata.stage, stage_name(expected_stage)));
   }
   const auto path = directory_ / "blobs" / (metadata.digest + ".metallib");
   if (!std::filesystem::is_regular_file(path) || std::filesystem::canonical(path) != path) {
     throw std::runtime_error(
-        std::format("Shader '{}' does not refer to a regular package path", id));
+        std::format("Shader '{}' has a missing or invalid blob at {}", id, path.string()));
   }
   auto bytes = core::read_binary_file(path);
   if (!bytes) {

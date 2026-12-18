@@ -22,11 +22,7 @@
 #include <glm/trigonometric.hpp>
 #include <optional>
 
-#ifdef TVOX_SOURCE_DIR
-#include "graphics/debug/ShaderReload.hpp"
-#endif
-
-App::App(const gfx::ShaderPackage& shaders) {
+App::App() {
 #ifdef __APPLE__
   SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
 #endif
@@ -47,8 +43,12 @@ App::App(const gfx::ShaderPackage& shaders) {
            static_cast<int>(device_init_result.error));
   device_ = device_init_result.device;
 
-  renderer_ =
-      make_scoped<gfx::Renderer>(gfx::Renderer::InitInfo{.device = device_, .shaders = shaders});
+  try {
+    renderer_ = make_scoped<gfx::Renderer>(device_);
+  } catch (...) {
+    shutdown();
+    throw;
+  }
 }
 
 std::expected<void, std::string> App::load_scene(std::span<const scene::Instance> instances) {
@@ -65,10 +65,6 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
   auto previous_frame = std::chrono::steady_clock::now();
   uint8_t mouse_look_button{};
 
-#ifdef TVOX_SOURCE_DIR
-  gfx::ShaderReload shader_reload;
-#endif
-
   while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
@@ -79,13 +75,6 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
         shutdown_requested = true;
         continue;
       }
-#ifdef TVOX_SOURCE_DIR
-      case SDL_EVENT_KEY_DOWN:
-        if (event.key.scancode == SDL_SCANCODE_F5 && !event.key.repeat) {
-          shader_reload.request();
-        }
-        break;
-#endif
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (!imgui_ui_.wants_mouse() &&
             (event.button.button == SDL_BUTTON_RIGHT ||
@@ -112,10 +101,6 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
         continue;
       }
     }
-
-#ifdef TVOX_SOURCE_DIR
-    shader_reload.update(*renderer_);
-#endif
 
     const bool* keys = SDL_GetKeyboardState(nullptr);
     const auto now = std::chrono::steady_clock::now();
@@ -179,6 +164,10 @@ void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
 }
 
 App::~App() {
+  shutdown();
+}
+
+void App::shutdown() {
   renderer_.reset();
 
   imgui_ui_.shutdown();

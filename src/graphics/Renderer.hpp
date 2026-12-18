@@ -1,6 +1,5 @@
 #pragma once
 #include "NoGraphicsAPI/types.h"
-#include "ShaderPackage.hpp"
 #include "StaticModel.hpp"
 #include "TextureHeap.hpp"
 #include "scene/Scene.hpp"
@@ -22,12 +21,7 @@ struct ImportedModel;
 
 class Renderer {
 public:
-  struct InitInfo {
-    gpu::Device* device{};
-    const ShaderPackage& shaders;
-  };
-
-  explicit Renderer(const InitInfo& info);
+  explicit Renderer(gpu::Device* device);
 
   Renderer(const Renderer&) = delete;
   Renderer& operator=(const Renderer&) = delete;
@@ -46,9 +40,6 @@ public:
   // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
   void on_imgui();
-#ifdef TVOX_SOURCE_DIR
-  void reload_graphics_pipelines(ShaderPackage shaders);
-#endif
 
 private:
   struct Frame {
@@ -81,7 +72,17 @@ private:
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
 
+  enum class Pipeline : size_t { Forward, PostProcess, ImGui, Count };
+  struct DestroyPipeline {
+    void operator()(gpu::PSO* pipeline) const;
+  };
+  using Pipelines =
+      std::array<std::unique_ptr<gpu::PSO, DestroyPipeline>, static_cast<size_t>(Pipeline::Count)>;
+
+  Pipelines create_graphics_pipelines();
+
   gpu::Device* device_{};
+  Pipelines pipelines_{};
   std::array<Frame, 2> frames_{};
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
@@ -99,20 +100,6 @@ private:
   struct Stats {
     double last_frame_time_ms;
   } stats_;
-
-  enum class Pipeline : size_t { Forward, PostProcess, ImGui, Count };
-  struct DestroyPipeline {
-    void operator()(gpu::PSO* pipeline) const;
-  };
-  using Pipelines =
-      std::array<std::unique_ptr<gpu::PSO, DestroyPipeline>, static_cast<size_t>(Pipeline::Count)>;
-
-  Pipelines create_graphics_pipelines(const ShaderPackage& shaders,
-                                      const ShaderPackage* previous = nullptr);
-  Pipelines pipelines_{};
-#ifdef TVOX_SOURCE_DIR
-  ShaderPackage shader_package_;
-#endif
 
   gpu::PSO* get_pipeline(Pipeline id) const {
     return pipelines_[static_cast<size_t>(id)].get();

@@ -8,7 +8,7 @@ add_executable(
   platform/Window.cpp
   graphics/Renderer.cpp
   graphics/RendererModel.cpp
-  graphics/ShaderPackage.cpp
+  graphics/CookedShaderLibrary.cpp
   graphics/TextureHeap.cpp
   graphics/debug/ImGuiUI.cpp
   graphics/debug/ImGuiRenderer.cpp
@@ -16,8 +16,11 @@ add_executable(
   scene/Scene.cpp)
 
 # Keep image decoding and mip generation fast in Debug scene launches.
-set_source_files_properties(graphics/TextureHeap.cpp PROPERTIES
-  COMPILE_OPTIONS "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>>:-O2>")
+# Xcode cannot express configuration-specific options on an individual source.
+if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
+  set_source_files_properties(graphics/TextureHeap.cpp PROPERTIES
+    COMPILE_OPTIONS "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>>:-O2>")
+endif()
 
 target_link_libraries(
   tvox
@@ -36,11 +39,6 @@ target_include_directories(
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
           ${PROJECT_SOURCE_DIR}/third_party/vendored
           ${PROJECT_SOURCE_DIR}/resources/shaders/passes)
-
-if(TVOX_DEVELOPMENT)
-  target_sources(tvox PRIVATE graphics/debug/ShaderReload.cpp)
-  target_compile_definitions(tvox PRIVATE TVOX_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-endif()
 
 include(TvoxResources)
 tvox_configure_resources(tvox)

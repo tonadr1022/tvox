@@ -1,18 +1,18 @@
 #include "Renderer.hpp"
+#include "CookedShaderLibrary.hpp"
 #include "ModelLoad.hpp"
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "NoGraphicsAPI/types.h"
 #include "NoGraphicsAPIUtility/bump_allocator.hpp"
 #include "NoGraphicsAPIUtility/delete_queue.hpp"
 #include "NoGraphicsAPIUtility/upload_queue.hpp"
-#include "ShaderPackage.hpp"
 #include "core/Assert.hpp"
+#include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
 #include "glm/trigonometric.hpp"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
-#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -32,26 +32,23 @@ constexpr auto scene_format = gpu::Format::rgba32_float;
 constexpr auto depth_format = gpu::Format::d32_float;
 constexpr auto display_format = gpu::Format::bgra8_unorm;
 
-struct PipelineShader {
-  std::string_view id;
-  std::string_view stage;
-  uint32 threads = 1;
-};
 } // namespace
 
 void Renderer::DestroyPipeline::operator()(gpu::PSO* pipeline) const {
   gpu::destroy_pso(pipeline);
 }
 
-Renderer::Pipelines Renderer::create_graphics_pipelines(const ShaderPackage& shaders,
-                                                        const ShaderPackage* previous) {
+Renderer::Pipelines Renderer::create_graphics_pipelines() {
+#ifndef __APPLE__
+  FATAL("TODO support linux windows when adding vulkan support");
+#endif
+  FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
+           "NoGraphicsAPI device does not support timestamps, cannot measure GPU frame time");
+
+  const CookedShaderLibrary shaders{core::resource_path("shaders")};
+  using ShaderStage = ShaderStageKind;
   Pipelines pipelines;
-  const auto build = [&](Pipeline id, std::string_view name, auto create, auto... inputs) {
-    if (previous && (shaders.has_same_shader(*previous, inputs.id) && ...)) {
-      return;
-    }
-    // ShaderCode owns the stage data until the synchronous PSO creation call returns.
-    auto* pipeline = create(shaders.load(inputs.id, inputs.stage, inputs.threads).stage()...);
+  const auto store = [&](Pipeline id, std::string_view name, gpu::PSO* pipeline) {
     if (!pipeline) {
       throw std::runtime_error(std::format("Failed to create pipeline {}", name));
     }
@@ -59,90 +56,48 @@ Renderer::Pipelines Renderer::create_graphics_pipelines(const ShaderPackage& sha
     LINFO("Created pipeline {}", name);
   };
 
-  build(
-      Pipeline::Forward, "Forward",
-      [this](gpu::ShaderStage task, gpu::ShaderStage mesh, gpu::ShaderStage fragment) {
-        return gpu::create_mesh_pso(device_, {.task = task,
-                                              .mesh = mesh,
-                                              .fragment = fragment,
-                                              .color_targets = {{.format = scene_format}},
-                                              .depth_format = depth_format});
-      },
-      PipelineShader{"meshlet:task_main", "amplification", MESHLET_TASK_GROUP_SIZE},
-      PipelineShader{"meshlet:mesh_main", "mesh", MESHLET_TASK_GROUP_SIZE},
-      PipelineShader{"meshlet:fs_main", "fragment"});
-  build(
-      Pipeline::PostProcess, "PostProcess",
-      [this](gpu::ShaderStage vertex, gpu::ShaderStage fragment) {
-        return gpu::create_graphics_pso(device_, {.vertex = vertex,
-                                                  .fragment = fragment,
-                                                  .color_targets = {{.format = display_format}}});
-      },
-      PipelineShader{"post_process:vs_main", "vertex"},
-      PipelineShader{"post_process:fs_main", "fragment"});
-  build(
-      Pipeline::ImGui, "ImGui",
-      [this](gpu::ShaderStage vertex, gpu::ShaderStage fragment) {
-        using enum gpu::BlendFactor;
-        return gpu::create_graphics_pso(
-            device_, {.vertex = vertex,
-                      .fragment = fragment,
+  const auto forward_task =
+      shaders.load("meshlet:task_main", ShaderStage::Task, MESHLET_TASK_GROUP_SIZE);
+  const auto forward_mesh =
+      shaders.load("meshlet:mesh_main", ShaderStage::Mesh, MESHLET_TASK_GROUP_SIZE);
+  const auto forward_fragment = shaders.load("meshlet:fs_main", ShaderStage::Fragment);
+  store(Pipeline::Forward, "Forward",
+        gpu::create_mesh_pso(device_, {.task = forward_task.stage(),
+                                       .mesh = forward_mesh.stage(),
+                                       .fragment = forward_fragment.stage(),
+                                       .color_targets = {{.format = scene_format}},
+                                       .depth_format = depth_format}));
+
+  const auto post_vertex = shaders.load("post_process:vs_main", ShaderStage::Vertex);
+  const auto post_fragment = shaders.load("post_process:fs_main", ShaderStage::Fragment);
+  store(Pipeline::PostProcess, "PostProcess",
+        gpu::create_graphics_pso(device_, {.vertex = post_vertex.stage(),
+                                           .fragment = post_fragment.stage(),
+                                           .color_targets = {{.format = display_format}}}));
+
+  const auto imgui_vertex = shaders.load("imgui:vs_main", ShaderStage::Vertex);
+  const auto imgui_fragment = shaders.load("imgui:fs_main", ShaderStage::Fragment);
+  using enum gpu::BlendFactor;
+  store(Pipeline::ImGui, "ImGui",
+        gpu::create_graphics_pso(
+            device_, {.vertex = imgui_vertex.stage(),
+                      .fragment = imgui_fragment.stage(),
                       .color_targets = {{.format = display_format,
                                          .blend = {.enabled = true,
                                                    .color = {source_alpha, one_minus_source_alpha},
-                                                   .alpha = {one, one_minus_source_alpha}}}}});
-      },
-      PipelineShader{"imgui:vs_main", "vertex"}, PipelineShader{"imgui:fs_main", "fragment"});
+                                                   .alpha = {one, one_minus_source_alpha}}}}}));
   return pipelines;
 }
 
-#ifdef TVOX_SOURCE_DIR
-void Renderer::reload_graphics_pipelines(ShaderPackage shaders) {
-  try {
-    auto replacements = create_graphics_pipelines(shaders, &shader_package_);
-    const auto count =
-        std::ranges::count_if(replacements, [](const auto& pso) { return pso != nullptr; });
-    if (count == 0) {
-      shader_package_ = std::move(shaders);
-      LINFO("Shader pipelines are already up to date");
-      return;
-    }
-    gpu::wait_idle(device_);
-    for (size_t i = 0; i < replacements.size(); ++i) {
-      if (replacements[i]) {
-        pipelines_[i] = std::move(replacements[i]);
-      }
-    }
-    shader_package_ = std::move(shaders);
-    LINFO("Reloaded {} shader pipelines", count);
-  } catch (const std::exception& error) {
-    LERROR("Cannot reload shaders: {}. Keeping the current shaders", error.what());
-  }
-}
-#endif
-
-Renderer::Renderer(const InitInfo& info)
-    : device_(info.device),
-      latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(info.device)}),
-      delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size()))
-#ifdef TVOX_SOURCE_DIR
-      ,
-      shader_package_(info.shaders)
-#endif
-{
-#ifndef __APPLE__
-  FATAL("TODO support linux windows when adding vulkan support");
-#endif
-  FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
-           "NoGraphicsAPI device does not support timestamps, cannot measure GPU frame time");
-
+Renderer::Renderer(gpu::Device* device)
+    : device_(device), pipelines_(create_graphics_pipelines()),
+      latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(device_)}),
+      delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())) {
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024));
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
-
-  pipelines_ = create_graphics_pipelines(info.shaders);
 
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");

@@ -268,19 +268,42 @@ def cook(target: str, output: Path, slang: str, parallelism: int) -> Path:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Cook and publish a shader package.")
+    parser = argparse.ArgumentParser(description="Cook and publish shader assets.")
     parser.add_argument("--target", default="metal")
     parser.add_argument(
         "--output", type=Path, default=Path(os.environ.get("TVOX_SHADER_OUTPUT", DEFAULT_OUTPUT))
     )
     parser.add_argument("--slangc", default=os.environ.get("TVOX_SLANGC", "slangc"))
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument(
+        "--stage-resources", type=Path, help="Stage cooked shaders under this app resource root."
+    )
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
 
     try:
-        print(cook(args.target, args.output, args.slangc, args.jobs))
+        generation = cook(args.target, args.output, args.slangc, args.jobs)
+        if args.stage_resources is not None:
+            stage = args.stage_resources.absolute() / "shaders"
+            if stage.is_symlink() or (stage / "blobs").is_symlink():
+                raise ToolError(f"Shader staging directories must be regular directories: {stage}")
+            stage.mkdir(parents=True, exist_ok=True)
+            run(
+                [
+                    "rsync",
+                    "-rc",
+                    "--delay-updates",
+                    "--delete-after",
+                    "--include=/manifest.toml",
+                    "--include=/blobs/",
+                    f"--include=/blobs/*.{MetalBackend.extension}",
+                    "--exclude=*",
+                    f"{generation}/",
+                    f"{stage}/",
+                ]
+            )
+        print(generation)
     except (ToolError, OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

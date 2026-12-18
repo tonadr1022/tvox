@@ -15,7 +15,6 @@
 
 namespace gfx {
 class Renderer;
-class ShaderPackage;
 } // namespace gfx
 
 namespace gpu {
@@ -24,13 +23,15 @@ struct Device;
 
 class App {
 public:
-  explicit App(const gfx::ShaderPackage& shaders);
+  App();
   ~App();
   [[nodiscard]]
   std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);
   void run(glm::vec3 position, std::optional<uint64_t> max_frames);
 
 private:
+  void shutdown();
+
   gpu::Device* device_;
   // TODO: cross platform ts
   SDL_MetalView view_;

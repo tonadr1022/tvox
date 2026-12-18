@@ -39,7 +39,6 @@ if [[ "$output" != *.app || -e "$output" || -L "$output" ]]; then
   exit 1
 fi
 
-generation="$("$root/scripts/compile-shaders.sh")"
 product="$("$root/build.sh" --preset Distribution --print-product)"
 parent="$(dirname "$output")"
 mkdir -p "$parent"
@@ -48,9 +47,6 @@ trap 'rm -rf -- "$scratch"' EXIT
 staged="$scratch/${output##*/}"
 
 ditto "$product" "$staged"
-shaders="$staged/Contents/Resources/shaders"
-rm -rf -- "$shaders"
-ditto "$generation" "$shaders"
 
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != - ]]; then

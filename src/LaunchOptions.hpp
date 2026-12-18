@@ -14,7 +14,6 @@ struct LaunchOptions {
   std::filesystem::path project_path;
   std::filesystem::path scene_path;
   std::filesystem::path model_path;
-  std::filesystem::path shader_package;
 };
 
 [[nodiscard]]

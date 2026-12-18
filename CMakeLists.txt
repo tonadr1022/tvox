@@ -11,7 +11,7 @@ if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 
 project(tvox VERSION 0.1 LANGUAGES C CXX)
-option(TVOX_DEVELOPMENT "Enable development tools in the application" ON)
+option(TVOX_DEVELOPMENT "Publish the development compilation database" ON)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   enable_language(OBJC OBJCXX)

@@ -81,7 +81,11 @@ class ShaderCache:
         write_json(job, {**asdict(artifact), "dependencies": dependencies, "key": key})
 
     def publish(
-        self, target: str, backend: str, entries: list[Entry], artifacts: dict[str, Artifact]
+        self,
+        target: str,
+        backend: str,
+        entries: list[Entry],
+        artifacts: dict[str, Artifact],
     ) -> Path:
         rows = []
         blobs = {}

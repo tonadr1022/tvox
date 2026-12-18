@@ -11,7 +11,7 @@ git submodule update --init --recursive
 ./build_run.sh --project resources        # Build, cook, and run the live scene
 ./build_run.sh --frames 200                # Bounded smoke run of the bundled Cube scene
 TVOX_BUILD_CONFIG=Release ./build_run.sh --project resources
-./build.sh                                # Native build only
+./build.sh                                # Build the app and stage its shaders
 ./scripts/compile-shaders.sh              # Cook shaders only
 ```
 
@@ -22,10 +22,9 @@ the app’s own exit status.
 
 In Neovim, use **Space o r** and select **Build and run scene** for Debug
 or **Build and run scene (Release)** for Release. Use **Space o d** from a
-C++ buffer to build Debug, cook its shaders, and launch with CodeLLDB. The
-debugger loads the published package from the workspace shader cache.
-Press **F5** in the app to cook and reload changed shaders while iterating.
-See the [shader pipeline](shader-pipeline.md) for shader overrides and cache behavior.
+C++ buffer to build Debug and launch with CodeLLDB. Restart the app after
+editing Slang. The next build checks the shader cache and stages the app's
+resources. See the [shader pipeline](shader-pipeline.md) for cache behavior.
 
 ## Package for distribution
 
@@ -34,9 +33,9 @@ See the [shader pipeline](shader-pipeline.md) for shader overrides and cache beh
 ./build/dist/tvox.app/Contents/MacOS/tvox --frames 200
 ```
 
-Packaging uses the optimized `Distribution` preset, which excludes the
-runtime shader cooker. It copies the app to a staging directory, embeds the
-cooked shaders, and verifies the signature before publishing the new output.
+Packaging builds the app and its resources with the optimized `Distribution`
+preset. It copies the app to a staging directory and verifies the signature
+before publishing the new output.
 The staged app carries its sample project, libraries, and shaders and can run
 outside the checkout. The command above uses ad hoc signing for local checks.
 For distribution outside the App Store, pass `--identity "Developer ID Application: …"`

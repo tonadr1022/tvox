@@ -124,24 +124,6 @@
       "args": ["--preset", "DebugASan"],
       "group": "build",
       "problemMatcher": ["$gcc"]
-    },
-    {
-      "label": "Cook shaders",
-      "type": "process",
-      "command": "${workspaceFolder}/scripts/compile-shaders.sh",
-      "args": ["--output", "${workspaceFolder}/build/shaders"]
-    },
-    {
-      "label": "Prepare Debug launch",
-      "dependsOn": ["CMake: build (Debug)", "Cook shaders"]
-    },
-    {
-      "label": "Prepare Release launch",
-      "dependsOn": ["CMake: build (Release)", "Cook shaders"]
-    },
-    {
-      "label": "Prepare ASan/UBSan launch",
-      "dependsOn": ["CMake: build (DebugASan)", "Cook shaders"]
     }
   ]
 }

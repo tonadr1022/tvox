@@ -13,11 +13,10 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
     constexpr std::string_view option{"--frames"};
     std::string_view value;
 
-    if (arg == "--project" || arg == "--scene" || arg == "--model" || arg == "--shader-package") {
+    if (arg == "--project" || arg == "--scene" || arg == "--model") {
       auto& path = arg == "--project" ? options.project_path
                    : arg == "--scene" ? options.scene_path
-                   : arg == "--model" ? options.model_path
-                                      : options.shader_package;
+                                      : options.model_path;
       ++i;
       if (i == argc || !path.empty() || !*argv[i] || std::string_view(argv[i]).starts_with("--")) {
         return std::unexpected{std::string{arg} + " requires one path"};
@@ -35,8 +34,7 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
       value = arg.substr(option.size() + 1);
     } else {
       return std::unexpected{
-          "usage: tvox [--project directory] [--scene path | --model path] [--frames count] "
-          "[--shader-package directory]"};
+          "usage: tvox [--project directory] [--scene path | --model path] [--frames count]"};
     }
 
     uint64_t frames{};
