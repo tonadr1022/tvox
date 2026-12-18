@@ -33,6 +33,7 @@ void ImGuiUI::init(SDL_Window* window) {
   FATAL_IF(!ImGui_ImplSDL3_InitForMetal(window), "Failed to initialize ImGui SDL3 backend");
   initialized_ = true;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+  io.ConfigNavCaptureKeyboard = false;
   io.BackendRendererName = "tvox_NoGraphicsAPI";
   io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
 }

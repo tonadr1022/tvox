@@ -4,8 +4,6 @@ struct SDL_Window;
 
 class Window {
 public:
-  void init();
-
   void shutdown();
   SDL_Window* get_window() {
     return window_;

@@ -5,7 +5,6 @@ add_executable(
   LaunchOptions.cpp
   core/FileIo.cpp
   core/Logger.cpp
-  platform/Window.cpp
   graphics/Renderer.cpp
   graphics/RendererModel.cpp
   graphics/CookedShaderLibrary.cpp
@@ -15,11 +14,15 @@ add_executable(
   graphics/ModelLoad.cpp
   scene/Scene.cpp)
 
-# Keep image decoding and mip generation fast in Debug scene launches.
-# Xcode cannot express configuration-specific options on an individual source.
+# Keep image decoding and mip generation fast in Debug scene launches. Xcode
+# cannot express configuration-specific options on an individual source.
 if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
-  set_source_files_properties(graphics/TextureHeap.cpp PROPERTIES
-    COMPILE_OPTIONS "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>>:-O2>")
+  set_source_files_properties(
+    graphics/TextureHeap.cpp
+    PROPERTIES
+      COMPILE_OPTIONS
+      "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>>:-O2>"
+  )
 endif()
 
 target_link_libraries(

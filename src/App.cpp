@@ -3,7 +3,6 @@
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "SDL3/SDL_error.h"
 #include "SDL3/SDL_events.h"
-#include "SDL3/SDL_init.h"
 #include "SDL3/SDL_keyboard.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_scancode.h"
@@ -12,29 +11,19 @@
 
 #include "glm/ext/vector_float3.hpp"
 #include "graphics/Renderer.hpp"
-#include "platform/Window.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <optional>
 
-App::App() {
-#ifdef __APPLE__
-  SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
-#endif
+App::App(glm::vec3 position, std::optional<size_t> max_frames, SDL_Window* window)
+    : window_(window), position_(position), max_frames_(max_frames) {
+  imgui_ui_.init(window_);
 
-  FATAL_IF(!SDL_Init(SDL_INIT_VIDEO), "SDL_Init failed: {}", SDL_GetError());
-
-  Logger::init();
-  window_.init();
-
-  imgui_ui_.init(window_.get_window());
-
-  view_ = SDL_Metal_CreateView(window_.get_window());
+  view_ = SDL_Metal_CreateView(window_);
   FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
   const auto device_init_result = gpu::create_device(
       // TODO: 1 spot for swapchain format.
@@ -42,132 +31,114 @@ App::App() {
   FATAL_IF(!device_init_result.device, "NoGraphicsAPI device creation failed ({})",
            static_cast<int>(device_init_result.error));
   device_ = device_init_result.device;
-
-  try {
-    renderer_ = make_scoped<gfx::Renderer>(device_);
-  } catch (...) {
-    shutdown();
-    throw;
-  }
+  renderer_ = make_scoped<gfx::Renderer>(device_);
 }
+
+App::~App() = default;
 
 std::expected<void, std::string> App::load_scene(std::span<const scene::Instance> instances) {
   return renderer_->load_scene(instances);
 }
 
-void App::run(glm::vec3 position, std::optional<uint64_t> max_frames) {
-  bool shutdown_requested{};
-  uint64_t rendered_frames{};
-
-  float yaw = -90.f;
-  float pitch = -8.f;
-  bool mouse_look{};
-  auto previous_frame = std::chrono::steady_clock::now();
-  uint8_t mouse_look_button{};
-
-  while (!shutdown_requested && (!max_frames || rendered_frames < *max_frames)) {
-    SDL_Event event{};
-    while (SDL_PollEvent(&event)) {
-      imgui_ui_.process_event(event);
-      switch (event.type) {
-      case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-      case SDL_EVENT_QUIT: {
-        shutdown_requested = true;
-        continue;
-      }
-      case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (!imgui_ui_.wants_mouse() &&
-            (event.button.button == SDL_BUTTON_RIGHT ||
-             (event.button.button == SDL_BUTTON_LEFT && (SDL_GetModState() & SDL_KMOD_CTRL)))) {
-          mouse_look = true;
-          mouse_look_button = event.button.button;
-          SDL_SetWindowRelativeMouseMode(window_.get_window(), true);
-        }
-        break;
-
-      case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (mouse_look && event.button.button == mouse_look_button) {
-          mouse_look = false;
-          SDL_SetWindowRelativeMouseMode(window_.get_window(), false);
-        }
-        break;
-      case SDL_EVENT_MOUSE_MOTION:
-        if (mouse_look) {
-          yaw += event.motion.xrel * 0.12f;
-          pitch = std::clamp(pitch - event.motion.yrel * 0.12f, -89.f, 89.f);
-        }
-        break;
-      default:
-        continue;
+SDL_AppResult App::process_event(SDL_Event& event) {
+  imgui_ui_.process_event(event);
+  switch (event.type) {
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    if (!imgui_ui_.wants_mouse() &&
+        (event.button.button == SDL_BUTTON_RIGHT ||
+         (event.button.button == SDL_BUTTON_LEFT && (SDL_GetModState() & SDL_KMOD_CTRL)))) {
+      if (SDL_SetWindowRelativeMouseMode(window_, true)) {
+        mouse_look_ = true;
+        mouse_look_button_ = event.button.button;
       }
     }
+    break;
 
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    if (mouse_look_ && event.button.button == mouse_look_button_) {
+      mouse_look_ = false;
+      SDL_SetWindowRelativeMouseMode(window_, false);
+    }
+    break;
+  case SDL_EVENT_MOUSE_MOTION:
+    if (mouse_look_) {
+      yaw_ += event.motion.xrel * 0.12f;
+      pitch_ = std::clamp(pitch_ - event.motion.yrel * 0.12f, -89.f, 89.f);
+    }
+    break;
+  default:
+    break;
+  }
+  return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult App::process_frame() {
+  const auto now = std::chrono::steady_clock::now();
+  const float delta_time = std::chrono::duration<float>(now - previous_frame_).count();
+  previous_frame_ = now;
+
+  if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0) {
+    SDL_Delay(10);
+    return SDL_APP_CONTINUE;
+  }
+
+  imgui_ui_.begin_frame();
+
+  const float yaw_radians = glm::radians(yaw_);
+  const float pitch_radians = glm::radians(pitch_);
+  const glm::vec3 forward{std::cos(yaw_radians) * std::cos(pitch_radians), std::sin(pitch_radians),
+                          std::sin(yaw_radians) * std::cos(pitch_radians)};
+  const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3{0, 1, 0}));
+  glm::vec3 offset{};
+  if (!imgui_ui_.wants_keyboard()) {
     const bool* keys = SDL_GetKeyboardState(nullptr);
-    const auto now = std::chrono::steady_clock::now();
-    const float delta_time = std::chrono::duration<float>(now - previous_frame).count();
-    previous_frame = now;
-    const float yaw_radians = glm::radians(yaw);
-    const float pitch_radians = glm::radians(pitch);
-    const glm::vec3 forward{std::cos(yaw_radians) * std::cos(pitch_radians),
-                            std::sin(pitch_radians),
-                            std::sin(yaw_radians) * std::cos(pitch_radians)};
-    const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3{0, 1, 0}));
-    glm::vec3 offset{};
-    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_W]) {
+    if (keys[SDL_SCANCODE_W]) {
       offset += forward;
     }
-    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_S]) {
+    if (keys[SDL_SCANCODE_S]) {
       offset -= forward;
     }
-    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_A]) {
+    if (keys[SDL_SCANCODE_A]) {
       offset -= right;
     }
-    if (!imgui_ui_.wants_keyboard() && keys[SDL_SCANCODE_D]) {
+    if (keys[SDL_SCANCODE_D]) {
       offset += right;
-    }
-
-    if (glm::length(offset) > 0.f) {
-      position += glm::normalize(offset) * (5.f * delta_time);
-    }
-
-    if ((SDL_GetWindowFlags(window_.get_window()) & SDL_WINDOW_MINIMIZED) != 0) {
-      SDL_Delay(10);
-      continue;
-    }
-
-    ImGuiStyle& style = ImGui::GetStyle();
-    const bool cmd_or_ctrl = ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl;
-
-    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Equal)) {
-      style.FontSizeBase = std::min(style.FontSizeBase + 2.0f, 48.0f);
-    }
-    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Minus)) {
-      style.FontSizeBase = std::max(style.FontSizeBase - 2.0f, 10.0f);
-    }
-    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_0)) {
-      style.FontSizeBase = 16.0f;
-    }
-
-    imgui_ui_.begin_frame();
-    Logger::get_imgui_sink().draw("Console");
-    renderer_->on_imgui();
-    imgui_ui_.end_frame();
-
-    if (renderer_->render_frame({.position = position, .forward = forward})) {
-      ++rendered_frames;
-    } else {
-      SDL_Delay(10);
     }
   }
 
-  LINFO("Presented {} frames", rendered_frames);
-}
+  if (glm::length(offset) > 0.f) {
+    position_ += glm::normalize(offset) * (5.f * delta_time);
+  }
 
-App::~App() {
-  shutdown();
+  ImGuiStyle& style = ImGui::GetStyle();
+  const bool cmd_or_ctrl = ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl;
+
+  if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Equal)) {
+    style.FontSizeBase = std::min(style.FontSizeBase + 2.0f, 48.0f);
+  }
+  if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Minus)) {
+    style.FontSizeBase = std::max(style.FontSizeBase - 2.0f, 10.0f);
+  }
+  if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_0)) {
+    style.FontSizeBase = 16.0f;
+  }
+
+  Logger::get_imgui_sink().draw("Console");
+  renderer_->on_imgui();
+  imgui_ui_.end_frame();
+
+  if (renderer_->render_frame({.position = position_, .forward = forward})) {
+    ++rendered_frames_;
+  } else {
+    SDL_Delay(10);
+  }
+
+  bool should_continue = !max_frames_ || rendered_frames_ < *max_frames_;
+  return should_continue ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
 }
 
 void App::shutdown() {
+  LINFO("Presented {} frames", rendered_frames_);
   renderer_.reset();
 
   imgui_ui_.shutdown();
@@ -175,8 +146,4 @@ void App::shutdown() {
   gpu::destroy_device(device_);
 
   SDL_Metal_DestroyView(view_);
-
-  window_.shutdown();
-
-  SDL_Quit();
 }
