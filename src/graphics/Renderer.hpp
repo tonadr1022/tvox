@@ -1,23 +1,115 @@
 #pragma once
-#include "NoGraphicsAPI/types.h"
 #include "StaticModel.hpp"
 #include "TextureHeap.hpp"
+#include "core/Assert.hpp"
 #include "scene/Scene.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <array>
 #include <expected>
-#include <filesystem>
 #include <glm/mat4x4.hpp>
 #include <memory>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct ImTextureData;
 
 namespace gfx {
 struct ImportedModel;
+
+class TimestampManager {
+public:
+  TimestampManager() {
+    timestamps_.resize(k_max_timestamps);
+  }
+
+  void reset() {
+  }
+
+  void write_timestamp_begin(gpu::CommandBuffer* commands, const std::string& name) {
+    gpu::write_timestamp(commands, &timestamps_[curr_timestamp_idx_]);
+
+    auto it = pairs_.emplace(name, Pair{curr_timestamp_idx_, 0});
+    FATAL_IF(!it.second, "Duplicate timestamp name {}", name);
+
+    curr_timestamp_idx_++;
+    FATAL_IF(curr_timestamp_idx_ >= k_max_timestamps, "Too many timestamps");
+  }
+
+  void write_timestamp_end(gpu::CommandBuffer* commands, const std::string& name) {
+    gpu::write_timestamp(commands, &timestamps_[curr_timestamp_idx_]);
+
+    auto it = pairs_.find(name);
+    FATAL_IF(it == pairs_.end(), "No matching begin timestamp for {}", name);
+    it->second.end_idx = curr_timestamp_idx_;
+
+    curr_timestamp_idx_++;
+    FATAL_IF(curr_timestamp_idx_ >= k_max_timestamps, "Too many timestamps");
+  }
+
+  struct ReadResult {
+    double duration_ms;
+    uint64 begin;
+    uint64 end;
+    std::string name;
+  };
+
+  std::span<ReadResult> read_and_clear(gpu::Device* device, gpu::CommandPool* pool) {
+    gpu::read_timestamps(pool);
+
+    result_cache_.clear();
+    result_cache_.reserve(pairs_.size());
+    for (const auto& [name, pair] : pairs_) {
+      const uint64 begin = timestamps_[pair.begin_idx];
+      const uint64 end = timestamps_[pair.end_idx];
+
+      constexpr double ns_per_ms = 1'000'000.0;
+      const double duration_ms = static_cast<double>(end - begin) *
+                                 gpu::get_device_caps(device).timestamp_period_ns / ns_per_ms;
+      result_cache_.push_back({duration_ms, begin, end, name});
+    }
+
+    curr_timestamp_idx_ = 0;
+    pairs_.clear();
+    timestamps_.assign(k_max_timestamps, 0);
+
+    return result_cache_;
+  }
+
+private:
+  std::vector<uint64_t> timestamps_;
+  size_t curr_timestamp_idx_{};
+
+  struct Pair {
+    uint64_t begin_idx;
+    uint64_t end_idx;
+  };
+
+  std::unordered_map<std::string, Pair> pairs_;
+  std::vector<ReadResult> result_cache_;
+
+  static constexpr size_t k_max_timestamps = 1024;
+  static constexpr size_t k_max_pairs = k_max_timestamps / 2;
+};
+
+class ScopedTimestampRecorder {
+public:
+  ScopedTimestampRecorder(TimestampManager& manager, gpu::CommandBuffer* commands, std::string name)
+      : manager_(manager), commands_(commands), name_(std::move(name)) {
+    manager_.write_timestamp_begin(commands_, name_);
+  }
+
+  ~ScopedTimestampRecorder() {
+    manager_.write_timestamp_end(commands_, name_);
+  }
+
+private:
+  TimestampManager& manager_;
+  gpu::CommandBuffer* commands_;
+  std::string name_;
+};
 
 class Renderer {
 public:
@@ -47,7 +139,8 @@ private:
     gpu::GpuHeap scratch{};
     gpu::TimelinePoint completion{};
 
-    uint64 timestamps[2]{};
+    TimestampManager timestamps;
+    // uint64 timestamps[2]{};
   };
 
   struct ResidentModel {

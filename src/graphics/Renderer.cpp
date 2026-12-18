@@ -234,16 +234,11 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   if (frame.completion.value) {
     gpu::wait_timeline(frame.completion);
     { // read timestamps back
-      gpu::read_timestamps(frame.pool);
-      const auto begin = frame.timestamps[0];
-      const auto end = frame.timestamps[1];
-      constexpr double ns_per_ms = 1'000'000.0;
-      // Unsupported queues leave both destinations at their initial values.
-      if (begin != 0 || end != 0) {
-        stats_.last_frame_time_ms = static_cast<double>(end - begin) *
-                                    gpu::get_device_caps(device_).timestamp_period_ns / ns_per_ms;
+      auto read_result = frame.timestamps.read_and_clear(device_, frame.pool);
+      frame.timestamps.reset();
+      for (const auto& result : read_result) {
+        stats_.last_frame_time_ms = result.duration_ms;
       }
-      memset(&frame.timestamps, 0, sizeof(frame.timestamps));
     }
 
     frame.completion = {};
@@ -257,9 +252,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   if (!drawable.render_view) {
     return false;
   }
-  if (gpu::get_device_caps(device_).timestamp_period_ns > 0.0) {
-    gpu::write_timestamp(commands, &frame.timestamps[0]);
-  }
+
+  frame.timestamps.write_timestamp_begin(commands, "frame");
+
   if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y) {
     if (auto result = resize_render_target_textures(commands, drawable.extent); !result) {
       LWARN("Cannot resize scene targets: {}", result.error());
@@ -338,7 +333,7 @@ void Renderer::on_imgui() {
 }
 
 void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {
-  gpu::write_timestamp(commands, &frame.timestamps[1]);
+  frame.timestamps.write_timestamp_end(commands, "frame");
   gpu::end_commands(commands);
   ++latest_timeline_pt_.value;
   gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_timeline_pt_});
