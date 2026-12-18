@@ -27,7 +27,9 @@
 #include <vector>
 
 namespace gfx {
+
 namespace {
+
 constexpr auto scene_format = gpu::Format::rgba32_float;
 constexpr auto depth_format = gpu::Format::d32_float;
 constexpr auto display_format = gpu::Format::bgra8_unorm;
@@ -229,15 +231,13 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
 
 bool Renderer::render_frame(const CameraInfo& camera) {
   auto& frame = frames_[frame_index_];
-  stats_.last_frame_time_ms = 0;
   // Wait before resetting the pool or overwriting scratch data the GPU may still be reading.
   if (frame.completion.value) {
     gpu::wait_timeline(frame.completion);
     { // read timestamps back
       auto read_result = frame.timestamps.read_and_clear(device_, frame.pool);
-      frame.timestamps.reset();
       for (const auto& result : read_result) {
-        stats_.last_frame_time_ms = result.duration_ms;
+        timestamp_stats_.timers[result.name].push_ms(result.duration_ms);
       }
     }
 
@@ -253,8 +253,6 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     return false;
   }
 
-  frame.timestamps.write_timestamp_begin(commands, "frame");
-
   if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y) {
     if (auto result = resize_render_target_textures(commands, drawable.extent); !result) {
       LWARN("Cannot resize scene targets: {}", result.error());
@@ -266,56 +264,68 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     }
   }
 
-  auto projection = glm::perspectiveRH_ZO(
-      glm::radians(70.f), static_cast<float>(extent_.x) / static_cast<float>(extent_.y), 0.1f,
-      2000.f);
-  projection[1][1] *= -1.f;
-  const auto view =
-      glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
+  {
+    ScopedTimestampRecorder recorder{frame.timestamps, commands, "frame"};
 
-  const auto imgui_textures = update_imgui_textures();
-  if (!imgui_textures) {
-    LWARN("Cannot update ImGui textures: {}", imgui_textures.error());
+    auto projection = glm::perspectiveRH_ZO(
+        glm::radians(70.f), static_cast<float>(extent_.x) / static_cast<float>(extent_.y), 0.1f,
+        2000.f);
+    projection[1][1] *= -1.f;
+    const auto view =
+        glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
+
+    const auto imgui_textures = update_imgui_textures();
+    if (!imgui_textures) {
+      LWARN("Cannot update ImGui textures: {}", imgui_textures.error());
+    }
+
+    textures_.bind_sampled_heap(commands);
+    gpu::set_sampler_descriptor_heap(commands, samplers_);
+    using gpu::Access;
+    using gpu::Stage;
+    gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests,
+                 Access::shader_read | Access::depth_stencil_write,
+                 Stage::color_output | Stage::depth_stencil_tests,
+                 Access::color_write | Access::depth_stencil_write);
+    {
+      SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "forward");
+      gpu::begin_render_pass(commands, {.colors = {{.render_view = color_,
+                                                    .load = gpu::LoadOp::clear,
+                                                    .clear = {0.1f, 0.2f, 0.2f, 1.f}}},
+                                        .depth = {.render_view = depth_,
+                                                  .load = gpu::LoadOp::clear,
+                                                  .store = gpu::StoreOp::discard}});
+      gpu::set_depth_stencil(
+          commands,
+          {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
+      gpu::bind_pso(commands, get_pipeline(Pipeline::Forward));
+      draw_static_models(commands, scratch, projection * view);
+      gpu::end_render_pass(commands);
+    }
+
+    gpu::barrier(commands, Stage::color_output, Access::color_write, Stage::fragment,
+                 Access::shader_read);
+    {
+      SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "post_process");
+      gpu::begin_render_pass(commands, {.colors = {{.render_view = drawable.render_view,
+                                                    .load = gpu::LoadOp::discard}}});
+      gpu::bind_pso(commands, get_pipeline(Pipeline::PostProcess));
+      const auto root = scratch.allocate_root<PostProcessRoot>();
+      FATAL_IF(!root.cpu, "No room for post process root");
+      *root.cpu = {.mult = 1.f, .tex = scene_color_.sampled_index().value()};
+      gpu::draw(commands, root.gpu, 3);
+      if (imgui_textures) {
+        draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
+      }
+      gpu::end_render_pass(commands);
+    }
   }
 
-  textures_.bind_sampled_heap(commands);
-  gpu::set_sampler_descriptor_heap(commands, samplers_);
-  using gpu::Access;
-  using gpu::Stage;
-  gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests,
-               Access::shader_read | Access::depth_stencil_write,
-               Stage::color_output | Stage::depth_stencil_tests,
-               Access::color_write | Access::depth_stencil_write);
-  gpu::begin_render_pass(commands, {.colors = {{.render_view = color_,
-                                                .load = gpu::LoadOp::clear,
-                                                .clear = {0.1f, 0.2f, 0.2f, 1.f}}},
-                                    .depth = {.render_view = depth_,
-                                              .load = gpu::LoadOp::clear,
-                                              .store = gpu::StoreOp::discard}});
-  gpu::set_depth_stencil(
-      commands, {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
-  gpu::bind_pso(commands, get_pipeline(Pipeline::Forward));
-  draw_static_models(commands, scratch, projection * view);
-  gpu::end_render_pass(commands);
-
-  gpu::barrier(commands, Stage::color_output, Access::color_write, Stage::fragment,
-               Access::shader_read);
-  gpu::begin_render_pass(
-      commands, {.colors = {{.render_view = drawable.render_view, .load = gpu::LoadOp::discard}}});
-  gpu::bind_pso(commands, get_pipeline(Pipeline::PostProcess));
-  const auto root = scratch.allocate_root<PostProcessRoot>();
-  FATAL_IF(!root.cpu, "No room for post process root");
-  *root.cpu = {.mult = 1.f, .tex = scene_color_.sampled_index().value()};
-  gpu::draw(commands, root.gpu, 3);
-  if (imgui_textures) {
-    draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
-  }
-  gpu::end_render_pass(commands);
   present(commands, frame);
   return true;
 }
 
-void Renderer::on_imgui() {
+void Renderer::on_imgui() const {
   ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
   if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("%s  %u x %u", "Task / mesh", extent_.x, extent_.y);
@@ -327,13 +337,24 @@ void Renderer::on_imgui() {
     }
     ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
     ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
-    ImGui::Text("GPU frame %.2f ms", stats_.last_frame_time_ms);
+    auto gpu_frame_timer_it = timestamp_stats_.timers.find("frame");
+    if (gpu_frame_timer_it != timestamp_stats_.timers.end()) {
+      const auto& gpu_frame_timer = gpu_frame_timer_it->second;
+      ImGui::Text("GPU frame %.2f ms (%.2f) max (%.2f) min", gpu_frame_timer.avg_ms(),
+                  gpu_frame_timer.max_ms(), gpu_frame_timer.min_ms());
+    }
+    for (const auto& [name, timer] : timestamp_stats_.timers) {
+      if (name == "frame") {
+        continue;
+      }
+      ImGui::Text("%s %.2f ms (%.2f) max (%.2f) min", name.c_str(), timer.avg_ms(), timer.max_ms(),
+                  timer.min_ms());
+    }
   }
   ImGui::End();
 }
 
 void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {
-  frame.timestamps.write_timestamp_end(commands, "frame");
   gpu::end_commands(commands);
   ++latest_timeline_pt_.value;
   gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_timeline_pt_});
