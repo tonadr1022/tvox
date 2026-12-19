@@ -1,4 +1,5 @@
 #pragma once
+#include "GeometryManager.hpp"
 #include "StaticModel.hpp"
 #include "TextureHeap.hpp"
 #include "graphics/Timestamps.hpp"
@@ -60,6 +61,7 @@ private:
     size_t mesh_instance_count{};
     std::vector<Texture> images;
     StaticModel data{};
+    ModelGeometryAllocation geometry_alloc;
   };
 
   void upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
@@ -87,6 +89,7 @@ private:
   gpu::TimelinePoint latest_timeline_pt_{};
   TextureStore textures_;
   gpu::DeleteQueue delete_queue_;
+  GeometryManager geometry_manager_;
   std::vector<std::unique_ptr<ResidentModel>> resident_models_;
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture scene_color_;

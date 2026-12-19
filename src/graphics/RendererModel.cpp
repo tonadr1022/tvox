@@ -19,16 +19,13 @@ namespace gfx {
 namespace {
 
 std::array<float4, 6> make_frustum_planes(const float4x4& view_projection) {
-  const auto get_row = [&view_projection](size_t row_idx) {
-    return float4{view_projection[0][row_idx], view_projection[1][row_idx],
-                  view_projection[2][row_idx], view_projection[3][row_idx]};
-  };
-  const float4 row0 = get_row(0);
-  const float4 row1 = get_row(1);
-  const float4 row2 = get_row(2);
-  const float4 row3 = get_row(3);
+  const float4& r0 = view_projection.rows[0];
+  const float4& r1 = view_projection.rows[1];
+  const float4& r2 = view_projection.rows[2];
+  const float4& r3 = view_projection.rows[3];
+
   std::array<float4, 6> planes{
-      row3 + row0, row3 - row0, row3 + row1, row3 - row1, row2, row3 - row2,
+      r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2,
   };
   for (float4& plane : planes) {
     const float normal_length = math::length(float3{plane.x, plane.y, plane.z});
@@ -98,14 +95,11 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
     return allocation;
   };
   resident.indices = gpu::gpu_range(upload_stream(model.indices));
+  resident.geometry_alloc = geometry_manager_.allocate(
+      uploads, model.vertices, model.indices, mesh_data, model.meshlet_triangles,
+      model.meshlet_vertices, model.meshlets, instance_data),
   resident.data = {
-      .vertices = upload_stream(model.vertices).gpu,
-      .instances = upload_stream(instance_data).gpu,
-      .meshes = upload_stream(mesh_data).gpu,
       .materials = upload_stream(material_data).gpu,
-      .meshlets = upload_stream(model.meshlets).gpu,
-      .meshlet_vertices = upload_stream(model.meshlet_vertices).gpu,
-      .meshlet_triangles = upload_stream(model.meshlet_triangles).gpu,
       .candidates = upload_stream(work).gpu,
       .candidate_count = static_cast<uint32>(work.size()),
   };
@@ -118,16 +112,20 @@ void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocat
     const StaticModel& data = model->data;
     const auto root = scratch.allocate_root<MeshletPassRoot>();
     FATAL_IF(!root.cpu, "No room for mesh root");
+    ASSERT(model->geometry_alloc.vertices.range.gpu, "No vertex allocation");
     *root.cpu = {.view_proj = view_projection,
-                 .vertices = data.vertices,
-                 .instances = data.instances,
-                 .meshes = data.meshes,
+                 .vertices = model->geometry_alloc.vertices.range.gpu,
+                 .instances = model->geometry_alloc.instance_datas.range.gpu,
+                 .meshes = model->geometry_alloc.meshes.range.gpu,
                  .materials = data.materials,
-                 .meshlets = data.meshlets,
-                 .meshlet_vertices = data.meshlet_vertices,
-                 .meshlet_triangles = data.meshlet_triangles,
+                 .meshlets = model->geometry_alloc.meshlets.range.gpu,
+                 .meshlet_vertices = model->geometry_alloc.meshlet_vertices.range.gpu,
+                 .meshlet_triangles = model->geometry_alloc.meshlet_triangles.range.gpu,
                  .candidates = data.candidates,
                  .candidate_count = data.candidate_count};
+    for (size_t i = 0; i < frustum_planes.size(); ++i) {
+      root.cpu->frustum_planes[i] = frustum_planes[i];
+    }
     gpu::draw_meshlets(commands, root.gpu,
                        {1 + (data.candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
   }

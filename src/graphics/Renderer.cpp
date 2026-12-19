@@ -93,7 +93,8 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
 Renderer::Renderer(gpu::Device* device)
     : device_(device), pipelines_(create_graphics_pipelines()),
       latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(device_)}),
-      delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())) {
+      delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())),
+      geometry_manager_(device) {
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024));

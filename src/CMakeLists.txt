@@ -8,6 +8,7 @@ add_executable(
   graphics/Renderer.cpp
   graphics/RendererModel.cpp
   graphics/Timestamps.cpp
+  graphics/GeometryManager.cpp
   graphics/CookedShaderLibrary.cpp
   graphics/TextureHeap.cpp
   graphics/debug/ImGuiUI.cpp

@@ -29,11 +29,10 @@ void task_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
     const MeshletCandidate candidate = g_root.candidates[candidate_idx];
     const MeshletGPUData meshlet = g_root.meshlets[candidate.meshlet_id];
     const InstanceGPUData instance = g_root.instances[candidate.instance_id];
-    float4x4 instance_transform = float4x4(instance.transform, float4(0, 0, 0, 1));
-    const float3 center = mul(instance_transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
-    const float3 axis_x = mul(instance_transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
-    const float3 axis_y = mul(instance_transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
-    const float3 axis_z = mul(instance_transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
+    const float3 center = mul(instance.transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
+    const float3 axis_x = mul(instance.transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+    const float3 axis_y = mul(instance.transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
+    const float3 axis_z = mul(instance.transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
     const float radius =
         meshlet.center_radius.w * max(length(axis_x), max(length(axis_y), length(axis_z)));
 

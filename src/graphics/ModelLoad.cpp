@@ -211,6 +211,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
         cgltf_node_transform_local(&node, &local_transform_values.rows[0].x);
         const float3x4 local_transform = float3x4{
             local_transform_values[0], local_transform_values[1], local_transform_values[2]};
+
         const float3x4 world_transform = parent_transform * local_transform;
 
         if (node.mesh) {
