@@ -54,8 +54,7 @@ SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** arg
     return SDL_APP_FAILURE;
   }
 
-  const auto camera_position =
-      options->model_path.empty() ? glm::vec3{0, 0.6f, 4} : glm::vec3{0, 2, 0};
+  const auto camera_position = options->model_path.empty() ? float3{0, 0.6f, 4} : float3{0, 2, 0};
   g_app.emplace(camera_position, options->frame_limit, g_window);
   if (const auto result = g_app->load_scene(*g_scene); !result) {
     std::cerr << result.error() << '\n';

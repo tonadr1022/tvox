@@ -6,7 +6,6 @@
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <array>
 #include <expected>
-#include <glm/mat4x4.hpp>
 #include <memory>
 #include <span>
 #include <string>
@@ -30,8 +29,8 @@ public:
   ~Renderer();
 
   struct CameraInfo {
-    glm::vec3 position;
-    glm::vec3 forward;
+    float3 position;
+    float3 forward;
   };
 
   [[nodiscard]]
@@ -64,9 +63,9 @@ private:
   };
 
   void upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
-                           const ImportedModel& model, std::span<const glm::vec3> positions);
+                           const ImportedModel& model, std::span<const float3> positions);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                          const glm::mat4& view_projection) const;
+                          const float4x4& view_projection) const;
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);

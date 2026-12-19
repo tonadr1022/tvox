@@ -3,7 +3,7 @@
 #include <NoGraphicsAPIUtility/shader_types.h>
 
 struct InstanceGPUData {
-  float4x4 transform;
+  float3x4 transform;
   uint32 mesh_id;
   uint32 padding[3];
 };
@@ -20,6 +20,6 @@ struct MaterialGPUData {
 };
 
 #ifndef __SLANG__
-static_assert(sizeof(InstanceGPUData) == 80);
-static_assert(offsetof(InstanceGPUData, mesh_id) == 64);
+static_assert(sizeof(InstanceGPUData) == 64);
+static_assert(offsetof(InstanceGPUData, mesh_id) == 48);
 #endif

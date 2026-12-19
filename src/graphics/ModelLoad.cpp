@@ -1,5 +1,5 @@
 #include "ModelLoad.hpp"
-#include "glm/ext/matrix_float4x4.hpp"
+#include "NoGraphicsAPIUtility/shader_types.h"
 #include "meshlet_pass_shared.h"
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
@@ -14,7 +14,6 @@
 
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
-#include <glm/gtc/type_ptr.hpp>
 
 #include <functional>
 #include <meshoptimizer.h>
@@ -206,12 +205,13 @@ load_static_gltf_model(const std::filesystem::path& path) {
   }
 
   const cgltf_scene& scene = data->scene ? *data->scene : data->scenes[0];
-  std::function<void(const cgltf_node&, const glm::mat4&)> process_node =
-      [&](const cgltf_node& node, const glm::mat4& parent_transform) {
-        float local_transform_values[16];
-        cgltf_node_transform_local(&node, local_transform_values);
-        const glm::mat4 local_transform = glm::make_mat4(local_transform_values);
-        const glm::mat4 world_transform = parent_transform * local_transform;
+  std::function<void(const cgltf_node&, const float3x4&)> process_node =
+      [&](const cgltf_node& node, const float3x4& parent_transform) {
+        float4x4 local_transform_values;
+        cgltf_node_transform_local(&node, &local_transform_values.rows[0].x);
+        const float3x4 local_transform = float3x4{
+            local_transform_values[0], local_transform_values[1], local_transform_values[2]};
+        const float3x4 world_transform = parent_transform * local_transform;
 
         if (node.mesh) {
           const auto mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
@@ -229,7 +229,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
       };
 
   for (size_t node_idx = 0; node_idx < scene.nodes_count; ++node_idx) {
-    process_node(*scene.nodes[node_idx], glm::mat4{1.0f});
+    process_node(*scene.nodes[node_idx], float3x4{math::identity3x4()});
   }
 
   // Only upload base color images referenced by the forward path.

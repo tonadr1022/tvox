@@ -7,6 +7,7 @@ add_executable(
   core/Logger.cpp
   graphics/Renderer.cpp
   graphics/RendererModel.cpp
+  graphics/Timestamps.cpp
   graphics/CookedShaderLibrary.cpp
   graphics/TextureHeap.cpp
   graphics/debug/ImGuiUI.cpp
@@ -30,7 +31,6 @@ target_link_libraries(
   PRIVATE NoGraphicsAPI::NoGraphicsAPI
           NoGraphicsAPIUtility::utility
           SDL3::SDL3
-          glm::glm
           cgltf
           meshoptimizer
           imgui

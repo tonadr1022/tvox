@@ -23,16 +23,16 @@ resolve_project_file(const std::filesystem::path& project_root, const std::files
   return project_root / relative_path;
 }
 
-std::expected<glm::vec3, std::string> read_position(const toml::node* node) {
+std::expected<float3, std::string> read_position(const toml::node* node) {
   if (!node) {
-    return glm::vec3{0.0f};
+    return float3{0.0f};
   }
   const auto* coordinates = node->as_array();
   if (!coordinates || coordinates->size() != 3) {
     return std::unexpected{"position must contain three coordinates"};
   }
-  glm::vec3 position{};
-  for (glm::length_t i = 0; i < position.length(); ++i) {
+  float3 position{};
+  for (int i = 0; i < 3; ++i) {
     const auto coordinate = (*coordinates)[static_cast<size_t>(i)].value<double>();
     if (!coordinate || !std::isfinite(*coordinate) ||
         std::abs(*coordinate) > std::numeric_limits<float>::max()) {

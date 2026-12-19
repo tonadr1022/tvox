@@ -1,10 +1,10 @@
 #pragma once
 
+#include "NoGraphicsAPIUtility/math.hpp"
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
 #include <expected>
 #include <filesystem>
-#include <glm/mat4x4.hpp>
 #include <string>
 #include <vector>
 
@@ -22,7 +22,7 @@ struct Mesh {
 
 struct MeshDraw {
   uint32_t mesh_idx{};
-  glm::mat4 transform{1.0f};
+  float3x4 transform{math::identity3x4()};
 };
 
 struct Material {

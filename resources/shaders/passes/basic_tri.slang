@@ -17,7 +17,8 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
   InstanceGPUData instance = g_root.instance_data[g_root.instance_id];
   MeshGPUData mesh = g_root.mesh_data[instance.mesh_id];
   MaterialGPUData material = g_root.material_data[mesh.material_id];
-  float4 world_position = mul(instance.transform, float4(vertex.position, 1.0));
+  float4 world_position =
+      mul(float4x4(instance.transform, float4(0, 0, 0, 1)), float4(vertex.position, 1.0));
   output.position = mul(g_root.view_proj, world_position);
   output.albedo_idx = material.albedo_idx;
   output.normal_idx = material.normal_idx;

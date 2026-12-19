@@ -29,10 +29,11 @@ void task_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
     const MeshletCandidate candidate = g_root.candidates[candidate_idx];
     const MeshletGPUData meshlet = g_root.meshlets[candidate.meshlet_id];
     const InstanceGPUData instance = g_root.instances[candidate.instance_id];
-    const float3 center = mul(instance.transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
-    const float3 axis_x = mul(instance.transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
-    const float3 axis_y = mul(instance.transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
-    const float3 axis_z = mul(instance.transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
+    float4x4 instance_transform = float4x4(instance.transform, float4(0, 0, 0, 1));
+    const float3 center = mul(instance_transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
+    const float3 axis_x = mul(instance_transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+    const float3 axis_y = mul(instance_transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
+    const float3 axis_z = mul(instance_transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
     const float radius =
         meshlet.center_radius.w * max(length(axis_x), max(length(axis_y), length(axis_z)));
 
@@ -75,7 +76,8 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
        vertex_idx += MESHLET_TASK_GROUP_SIZE) {
     const uint source_vertex_idx = g_root.meshlet_vertices[meshlet.vertex_offset + vertex_idx];
     const Vertex source_vertex = g_root.vertices[source_vertex_idx];
-    const float4 world_position = mul(instance.transform, float4(source_vertex.position, 1.0));
+    const float4 world_position =
+        mul(float4x4(instance.transform, float4(0, 0, 0, 1)), float4(source_vertex.position, 1.0));
     MeshletVOut output_vertex;
     output_vertex.position = mul(g_root.view_proj, world_position);
     output_vertex.uv = source_vertex.uv;

@@ -1,6 +1,7 @@
 #include "App.hpp"
 
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
+#include "NoGraphicsAPIUtility/math.hpp"
 #include "SDL3/SDL_error.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keyboard.h"
@@ -9,17 +10,15 @@
 #include "SDL3/SDL_timer.h"
 #include "core/Logger.hpp"
 
-#include "glm/ext/vector_float3.hpp"
 #include "graphics/Renderer.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <glm/geometric.hpp>
-#include <glm/trigonometric.hpp>
+#include <numbers>
 #include <optional>
 
-App::App(glm::vec3 position, std::optional<size_t> max_frames, SDL_Window* window)
+App::App(float3 position, std::optional<size_t> max_frames, SDL_Window* window)
     : window_(window), position_(position), max_frames_(max_frames) {
   imgui_ui_.init(window_);
 
@@ -84,12 +83,13 @@ SDL_AppResult App::process_frame() {
 
   imgui_ui_.begin_frame();
 
-  const float yaw_radians = glm::radians(yaw_);
-  const float pitch_radians = glm::radians(pitch_);
-  const glm::vec3 forward{std::cos(yaw_radians) * std::cos(pitch_radians), std::sin(pitch_radians),
-                          std::sin(yaw_radians) * std::cos(pitch_radians)};
-  const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3{0, 1, 0}));
-  glm::vec3 offset{};
+  auto radians = [](float degrees) { return degrees * std::numbers::pi_v<float> / 180.f; };
+  const float yaw_radians = radians(yaw_);
+  const float pitch_radians = radians(pitch_);
+  const float3 forward{std::cos(yaw_radians) * std::cos(pitch_radians), std::sin(pitch_radians),
+                       std::sin(yaw_radians) * std::cos(pitch_radians)};
+  const float3 right = math::normalize(math::cross(forward, float3{0, 1, 0}));
+  float3 offset{};
   if (!imgui_ui_.wants_keyboard()) {
     const bool* keys = SDL_GetKeyboardState(nullptr);
     if (keys[SDL_SCANCODE_W]) {
@@ -106,8 +106,8 @@ SDL_AppResult App::process_frame() {
     }
   }
 
-  if (glm::length(offset) > 0.f) {
-    position_ += glm::normalize(offset) * (5.f * delta_time);
+  if (math::length(offset) > 0.f) {
+    position_ += math::normalize(offset) * (5.f * delta_time);
   }
 
   ImGuiStyle& style = ImGui::GetStyle();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NoGraphicsAPIUtility/shader_types.h"
 #include "core/Types.hpp"
 #include "graphics/debug/ImGuiUI.hpp"
 #include "scene/Scene.hpp"
@@ -8,7 +9,6 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
-#include <glm/ext/vector_float3.hpp>
 #include <span>
 #include <string>
 
@@ -22,7 +22,7 @@ struct Device;
 
 class App {
 public:
-  App(glm::vec3 position, std::optional<size_t> max_frames, SDL_Window* window);
+  App(float3 position, std::optional<size_t> max_frames, SDL_Window* window);
   ~App();
   [[nodiscard]]
   std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);
@@ -42,7 +42,7 @@ private:
   float yaw_{-90.f};
   float pitch_{-8.f};
   size_t rendered_frames_{};
-  glm::vec3 position_{};
+  float3 position_{};
   std::chrono::time_point<std::chrono::steady_clock> previous_frame_ =
       std::chrono::steady_clock::now();
   std::optional<size_t> max_frames_;

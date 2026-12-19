@@ -5,21 +5,20 @@
 #include "NoGraphicsAPI/types.h"
 #include "NoGraphicsAPIUtility/bump_allocator.hpp"
 #include "NoGraphicsAPIUtility/delete_queue.hpp"
+#include "NoGraphicsAPIUtility/math.hpp"
 #include "NoGraphicsAPIUtility/upload_queue.hpp"
 #include "core/Assert.hpp"
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
-#include "glm/trigonometric.hpp"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include <cstddef>
 #include <expected>
 #include <format>
-#include <glm/ext/matrix_clip_space.hpp>
-#include <glm/ext/matrix_transform.hpp>
 #include <imgui.h>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -181,7 +180,7 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
 }
 
 std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Instance> instances) {
-  std::map<std::filesystem::path, std::vector<glm::vec3>> positions_by_model;
+  std::map<std::filesystem::path, std::vector<float3>> positions_by_model;
   for (const auto& instance : instances) {
     positions_by_model[instance.model_path].push_back(instance.position);
   }
@@ -267,12 +266,12 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   {
     ScopedTimestampRecorder recorder{frame.timestamps, commands, "frame"};
 
-    auto projection = glm::perspectiveRH_ZO(
-        glm::radians(70.f), static_cast<float>(extent_.x) / static_cast<float>(extent_.y), 0.1f,
-        2000.f);
+    auto radians = [](float degrees) { return degrees * std::numbers::pi_v<float> / 180.f; };
+    auto projection = math::perspective_rh_zo(
+        radians(70.f), static_cast<float>(extent_.x) / static_cast<float>(extent_.y), 0.1f, 2000.f);
     projection[1][1] *= -1.f;
     const auto view =
-        glm::lookAtRH(camera.position, camera.position + camera.forward, glm::vec3(0, 1, 0));
+        math::look_at_rh(camera.position, camera.position + camera.forward, float3(0, 1, 0));
 
     const auto imgui_textures = update_imgui_textures();
     if (!imgui_textures) {
@@ -299,7 +298,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
       gpu::bind_pso(commands, get_pipeline(Pipeline::Forward));
-      draw_static_models(commands, scratch, projection * view);
+      draw_static_models(commands, scratch, math::mul(projection, view));
       gpu::end_render_pass(commands);
     }
 
