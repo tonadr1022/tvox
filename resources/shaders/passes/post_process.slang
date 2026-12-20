@@ -19,5 +19,5 @@ VOut vs_main(uint vert_idx: SV_VertexID) {
 [shader("fragment")]
 float4 fs_main(VOut input) : SV_Target0 {
   Texture2D<float4> tex = gpu_texture<Texture2D<float4>>(g_root.tex);
-  return tex.Load(int3(input.pos.xy, 0));
+  return tex.Load(int3(int(input.pos.x), int(input.pos.y), 0));
 }

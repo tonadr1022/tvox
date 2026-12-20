@@ -19,7 +19,7 @@ meshlet draw (mesh shader only)
 - input: [(instance_id, meshlet_id),...]
 - draw the visible meshlets
 
-1. setup the data structures, so we can just dispatch the mesh shader first
+1. DONE setup the data structures, so we can just dispatch the mesh shader first
 2. dispatch from the compute shader the visible meshlets instead of cpu generated
 3. generate the meshlet ranges for the meshlet cull shader from the instance cull shader
 4. cull instances

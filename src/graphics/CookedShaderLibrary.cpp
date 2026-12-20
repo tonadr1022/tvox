@@ -32,6 +32,8 @@ std::string_view stage_name(ShaderStageKind stage) {
     return "vertex";
   case ShaderStageKind::Fragment:
     return "fragment";
+  case gfx::ShaderStageKind::Compute:
+    return "compute";
   }
   std::unreachable();
 }

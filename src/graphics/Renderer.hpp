@@ -5,6 +5,7 @@
 #include "TextureHeap.hpp"
 #include "graphics/Timestamps.hpp"
 #include "meshlet2_shared.h"
+#include "meshlet_cull_shared.h"
 #include "scene/Scene.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <array>
@@ -46,6 +47,7 @@ private:
   struct Frame {
     gpu::CommandPool* pool{};
     gpu::GpuHeap scratch{};
+    gpu::GpuHeap gpu_only_scratch{};
     gpu::TimelinePoint completion{};
 
     TimestampManager timestamps;
@@ -71,13 +73,22 @@ private:
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const float4x4& view_projection) const;
   void draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                           const float4x4& view_projection) const;
+                           const float4x4& view_projection,
+                           gpu::GpuCpuRange<MeshDispatchParams> draw_buf) const;
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
 
-  enum class Pipeline : size_t { Forward, Forward2, PostProcess, ImGui, Count };
+  enum class Pipeline : size_t {
+    Forward,
+    Forward2,
+    MeshletCull,
+    MeshletCullPrep,
+    PostProcess,
+    ImGui,
+    Count
+  };
   struct DestroyPipeline {
     void operator()(gpu::PSO* pipeline) const;
   };
@@ -97,9 +108,10 @@ private:
   std::vector<std::unique_ptr<ResidentModel>> resident_models_;
   struct AllData2 {
     gpu::GpuCpuRange<MeshletWorkItem> meshlet_work_items;
-    // gpu::HeapAllocation<InstanceGPUData> instances;
-    gpu::HeapAllocation<Mesh2GPUData> meshes;
+    gpu::GpuCpuRange<MeshletRange> meshlet_ranges;
+    gpu::GpuCpuRange<MeshletWorkItem> scratch_meshlet_work_items;
     uint32 meshlet_work_item_cnt{};
+    uint32 meshlet_range_cnt{};
   } data_;
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture scene_color_;

@@ -19,4 +19,7 @@ struct PageRef {
   uint32 element_offset;
 };
 
+template <typename T>
+using Atomic = T;
+
 #endif

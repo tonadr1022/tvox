@@ -11,7 +11,7 @@
 
 namespace gfx {
 
-enum class ShaderStageKind { Task, Mesh, Vertex, Fragment };
+enum class ShaderStageKind { Task, Mesh, Vertex, Fragment, Compute };
 
 struct ShaderCode {
   std::vector<std::byte> bytes;

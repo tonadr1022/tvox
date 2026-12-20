@@ -12,6 +12,8 @@
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
 #include "meshlet2_shared.h"
+#include "meshlet_cull_prep_shared.h"
+#include "meshlet_cull_shared.h"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include <cstddef>
@@ -57,6 +59,14 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
     pipelines[static_cast<size_t>(id)].reset(pipeline);
     LINFO("Created pipeline {}", name);
   };
+
+  const auto meshlet_cull = shaders.load("meshlet_cull:cs_main", ShaderStage::Compute);
+  store(Pipeline::MeshletCull, "MeshletCull",
+        gpu::create_compute_pso(device_, meshlet_cull.stage()));
+
+  const auto meshlet_cull_prep = shaders.load("meshlet_cull_prep:cs_main", ShaderStage::Compute);
+  store(Pipeline::MeshletCullPrep, "MeshletCullPrep",
+        gpu::create_compute_pso(device_, meshlet_cull_prep.stage()));
 
   const auto forward2_mesh =
       shaders.load("meshlet2:mesh_main", ShaderStage::Mesh, MESHLET2_TASK_GROUP_SIZE);
@@ -107,7 +117,10 @@ Renderer::Renderer(gpu::Device* device)
       geometry_manager_(device) {
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
-    frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024));
+    frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),
+                                         gpu::MemoryType::cpu_visible);
+    frame.gpu_only_scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),
+                                                  gpu::MemoryType::gpu_only);
     FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
 
@@ -256,7 +269,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 
   delete_queue_.tick();
   gpu::reset_command_pool(frame.pool);
-  gpu::BumpAllocator scratch(frame.scratch.range, gpu::get_device_caps(device_).root_alignment);
+  gpu::BumpAllocator scratch{frame.scratch.range, gpu::get_device_caps(device_).root_alignment};
+  gpu::BumpAllocator gpu_only_scratch{frame.gpu_only_scratch.range, 16};
+
   auto* commands = gpu::begin_commands(frame.pool);
   const auto drawable = gpu::acquire(commands);
   if (!drawable.render_view) {
@@ -293,6 +308,41 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     gpu::set_sampler_descriptor_heap(commands, samplers_);
     using gpu::Access;
     using gpu::Stage;
+
+    auto meshlet_cull_output = gpu_only_scratch.allocate<MeshDispatchParams>(1);
+
+    {
+      SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "meshlet_cull_prep");
+      gpu::bind_pso(commands, get_pipeline(Pipeline::MeshletCullPrep));
+      const auto root = scratch.allocate<MeshletCullPrepPassRoot>();
+      FATAL_IF(!root.cpu, "No room for meshlet cull prep root");
+      *root.cpu = MeshletCullPrepPassRoot{.group_count = &meshlet_cull_output.gpu->group_count.x};
+      gpu::dispatch(commands, root.gpu, {1, 1, 1});
+    }
+
+    gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
+                 Access::shader_read | Access::shader_write);
+
+    {
+      SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "meshlet_cull");
+      gpu::bind_pso(commands, get_pipeline(Pipeline::MeshletCull));
+      const auto root = scratch.allocate<MeshletCullPassRoot>();
+      FATAL_IF(!root.cpu, "No room for meshlet cull root");
+      ASSERT(!resident_models_.empty(), "No resident models");
+      ASSERT(data_.meshlet_ranges.gpu, "No meshlet ranges");
+      *root.cpu = MeshletCullPassRoot{
+          // .view_proj = projection * view,
+          .instances = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
+          .meshlet_ranges = data_.meshlet_ranges.gpu,
+          .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
+          .output_work_items = data_.scratch_meshlet_work_items.gpu,
+          .output_group_count = &meshlet_cull_output.gpu->group_count.x,
+      };
+      gpu::dispatch(commands, root.gpu, {(data_.meshlet_range_cnt + 31) / 32, 1, 1});
+    }
+
+    gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::mesh, Access::shader_read);
+
     gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests,
                  Access::shader_read | Access::depth_stencil_write,
                  Stage::color_output | Stage::depth_stencil_tests,
@@ -309,7 +359,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
       gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
-      draw_static_models2(commands, scratch, math::mul(projection, view));
+      draw_static_models2(commands, scratch, math::mul(projection, view), meshlet_cull_output);
       gpu::end_render_pass(commands);
     }
 

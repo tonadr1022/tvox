@@ -46,6 +46,7 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
   std::vector<MeshletWorkItem> meshlet_work_items;
   std::vector<Mesh2GPUData> mesh_data;
   std::vector<MaterialGPUData> material_data;
+  std::vector<MeshletRange> meshlet_ranges;
 
   material_data.reserve(model.materials.size());
   for (const auto& material : model.materials) {
@@ -75,6 +76,17 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
     const auto& item = model.mesh_draws.at(instance_idx);
     const auto& mesh = model.meshes.at(item.mesh_idx);
     instance_data[instance_idx] = {.transform = item.transform, .mesh_id = item.mesh_idx};
+
+    for (uint32_t work_item_i = 0; work_item_i < mesh.meshlet_count;
+         work_item_i += MESHLET2_TASK_GROUP_SIZE) {
+      meshlet_ranges.push_back(MeshletRange{
+          .instance_id = instance_idx,
+          .meshlet_base_id_in_instance = work_item_i,
+          .meshlet_count =
+              std::min<uint32>(MESHLET2_TASK_GROUP_SIZE, mesh.meshlet_count - work_item_i),
+      });
+    }
+
     for (uint32_t i = 0; i < mesh.meshlet_count; ++i) {
       meshlet_work_items.push_back(MeshletWorkItem{
           .instance_id = instance_idx,
@@ -90,9 +102,12 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
     return (stream.size() * sizeof(T) + 15) & ~size_t{15};
   };
 
-  resident.geometry = gpu::create_gpu_heap(
-      device_, aligned_bytes(material_data) + aligned_bytes(meshlet_work_items),
-      gpu::MemoryType::gpu_only);
+  resident.geometry =
+      gpu::create_gpu_heap(device_,
+                           aligned_bytes(material_data) + aligned_bytes(meshlet_work_items) +
+                               aligned_bytes(meshlet_ranges) +
+                               aligned_bytes(meshlet_work_items), // scratch meshlet_work_items
+                           gpu::MemoryType::gpu_only);
   FATAL_IF(!resident.geometry.owner, "Static model heap allocation failed");
   gpu::BumpAllocator storage(resident.geometry.range);
   const auto upload_stream = [&]<typename T>(const std::vector<T>& stream) {
@@ -127,7 +142,10 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
                         {mesh_data.data(), mesh_data.size() * sizeof(Mesh2GPUData)});
   data_ = {
       .meshlet_work_items = upload_stream(meshlet_work_items),
+      .meshlet_ranges = upload_stream(meshlet_ranges),
+      .scratch_meshlet_work_items = storage.allocate<MeshletWorkItem>(meshlet_work_items.size()),
       .meshlet_work_item_cnt = static_cast<uint32>(meshlet_work_items.size()),
+      .meshlet_range_cnt = static_cast<uint32>(meshlet_ranges.size()),
   };
 }
 
@@ -138,7 +156,8 @@ void Renderer::draw_static_models([[maybe_unused]] gpu::CommandBuffer* commands,
 }
 
 void Renderer::draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                                   const float4x4& view_projection) const {
+                                   const float4x4& view_projection,
+                                   gpu::GpuCpuRange<MeshDispatchParams> draw_buf) const {
   const auto root = scratch.allocate_root<Meshlet2PassRoot>();
   FATAL_IF(!root.cpu, "No room for mesh root");
   FATAL_IF(resident_models_.empty(), "No resident models");
@@ -152,7 +171,12 @@ void Renderer::draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAlloca
       .instances = model.geometry_alloc.instance_datas.range.gpu,
       .meshes = model.geometry_alloc.meshes.range.gpu,
   };
-  gpu::draw_meshlets(commands, root.gpu, {data_.meshlet_work_item_cnt, 1, 1});
+
+  if (true) {
+    root.cpu->meshlet_work_items = data_.scratch_meshlet_work_items.gpu;
+  }
+  gpu::draw_meshlets_indirect(commands, root.gpu, gpu::gpu_range(draw_buf));
+  // gpu::draw_meshlets(commands, root.gpu, {data_.meshlet_work_item_cnt, 1, 1});
 }
 
 } // namespace gfx
