@@ -27,7 +27,7 @@ void task_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
   const uint candidate_idx = group_idx * MESHLET_TASK_GROUP_SIZE + thread_idx;
   if (candidate_idx < g_root.candidate_count) {
     const MeshletCandidate candidate = g_root.candidates[candidate_idx];
-    const MeshletGPUData meshlet = g_root.meshlets[candidate.meshlet_id];
+    const MeshletGPUData meshlet = *candidate.meshlet;
     const InstanceGPUData instance = g_root.instances[candidate.instance_id];
     const float3 center = mul(instance.transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
     const float3 axis_x = mul(instance.transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
@@ -65,7 +65,7 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
                out primitives MeshletPOut primitives[MESHLET_MAX_TRIANGLES]) {
   const uint candidate_idx = payload.candidate_ids[group_idx];
   const MeshletCandidate candidate = g_root.candidates[candidate_idx];
-  const MeshletGPUData meshlet = g_root.meshlets[candidate.meshlet_id];
+  const MeshletGPUData meshlet = *candidate.meshlet;
   const InstanceGPUData instance = g_root.instances[candidate.instance_id];
   const MeshGPUData mesh = g_root.meshes[instance.mesh_id];
   const MaterialGPUData material = g_root.materials[mesh.material_id];

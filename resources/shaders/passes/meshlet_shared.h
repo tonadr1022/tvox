@@ -1,5 +1,6 @@
 #pragma once
 
+#include "read_ptr_shared.h"
 #include <NoGraphicsAPIUtility/shader_types.h>
 
 struct MeshletGPUData {
@@ -18,11 +19,11 @@ struct MeshletTriangle {
 
 struct MeshletCandidate {
   uint32 instance_id;
-  uint32 meshlet_id;
+  ReadPtr<MeshletGPUData> meshlet;
 };
 
 #ifndef __SLANG__
 static_assert(sizeof(MeshletGPUData) == 32);
 static_assert(sizeof(MeshletTriangle) == 12);
-static_assert(sizeof(MeshletCandidate) == 8);
+static_assert(sizeof(MeshletCandidate) == 16);
 #endif

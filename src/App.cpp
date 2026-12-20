@@ -18,9 +18,12 @@
 #include <numbers>
 #include <optional>
 
-App::App(float3 position, std::optional<size_t> max_frames, SDL_Window* window)
-    : window_(window), position_(position), max_frames_(max_frames) {
+// TODO: camera position is for sponza. make this config/persist
+App::App([[maybe_unused]] float3 position, std::optional<size_t> max_frames, SDL_Window* window)
+    : window_(window), position_({7.5, 1.5, -.25f}), max_frames_(max_frames) {
   imgui_ui_.init(window_);
+  yaw_ = 180.f;
+  pitch_ = -0.f;
 
   view_ = SDL_Metal_CreateView(window_);
   FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
@@ -104,6 +107,12 @@ SDL_AppResult App::process_frame() {
     if (keys[SDL_SCANCODE_D]) {
       offset += right;
     }
+    if (keys[SDL_SCANCODE_R]) {
+      offset += {0, 1, 0};
+    }
+    if (keys[SDL_SCANCODE_F]) {
+      offset += {0, -1, 0};
+    }
   }
 
   if (math::length(offset) > 0.f) {
@@ -124,7 +133,14 @@ SDL_AppResult App::process_frame() {
   }
 
   Logger::get_imgui_sink().draw("Console");
-  renderer_->on_imgui();
+
+  ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    renderer_->on_imgui();
+    on_imgui();
+  }
+  ImGui::End();
+
   imgui_ui_.end_frame();
 
   if (renderer_->render_frame({.position = position_, .forward = forward})) {
@@ -135,6 +151,10 @@ SDL_AppResult App::process_frame() {
 
   bool should_continue = !max_frames_ || rendered_frames_ < *max_frames_;
   return should_continue ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
+}
+
+void App::on_imgui() const {
+  ImGui::Text("Position: (%.2f, %.2f, %.2f)", position_.x, position_.y, position_.z);
 }
 
 void App::shutdown() {

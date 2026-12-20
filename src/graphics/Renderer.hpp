@@ -1,8 +1,10 @@
 #pragma once
 #include "GeometryManager.hpp"
-#include "StaticModel.hpp"
+#include "NoGraphicsAPI/NoGraphicsAPI.hpp"
+#include "NoGraphicsAPIUtility/heap_allocator.hpp"
 #include "TextureHeap.hpp"
 #include "graphics/Timestamps.hpp"
+#include "meshlet2_shared.h"
 #include "scene/Scene.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <array>
@@ -57,23 +59,25 @@ private:
     ~ResidentModel();
 
     gpu::GpuHeap geometry{};
-    gpu::GpuRange indices{};
     size_t mesh_instance_count{};
     std::vector<Texture> images;
-    StaticModel data{};
+    // StaticModel data{};
+    // Allocation<MaterialGPUData> materials;
     ModelGeometryAllocation geometry_alloc;
   };
 
   void upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
-                           const ImportedModel& model, std::span<const float3> positions);
+                           const ImportedModel& model);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const float4x4& view_projection) const;
+  void draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                           const float4x4& view_projection) const;
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
 
-  enum class Pipeline : size_t { Forward, PostProcess, ImGui, Count };
+  enum class Pipeline : size_t { Forward, Forward2, PostProcess, ImGui, Count };
   struct DestroyPipeline {
     void operator()(gpu::PSO* pipeline) const;
   };
@@ -91,6 +95,12 @@ private:
   gpu::DeleteQueue delete_queue_;
   GeometryManager geometry_manager_;
   std::vector<std::unique_ptr<ResidentModel>> resident_models_;
+  struct AllData2 {
+    gpu::GpuCpuRange<MeshletWorkItem> meshlet_work_items;
+    // gpu::HeapAllocation<InstanceGPUData> instances;
+    gpu::HeapAllocation<Mesh2GPUData> meshes;
+    uint32 meshlet_work_item_cnt{};
+  } data_;
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture scene_color_;
   Texture scene_depth_;
@@ -98,6 +108,9 @@ private:
   gpu::uint32x2 extent_{};
   gpu::RenderView* color_{};
   gpu::RenderView* depth_{};
+
+  // TODO: resizeable single heap
+  MultiHeapAllocator material_buffer_{device_};
 
   TimestampStatCache timestamp_stats_;
   struct Stats {

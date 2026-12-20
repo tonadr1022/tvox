@@ -1,5 +1,7 @@
 #pragma once
 
+#include "meshlet_shared.h"
+#include "read_ptr_shared.h"
 #include <NoGraphicsAPIUtility/shader_types.h>
 
 struct InstanceGPUData {
@@ -10,13 +12,8 @@ struct InstanceGPUData {
 
 struct MeshGPUData {
   uint32 material_id;
-  uint32 meshlet_base;
+  ReadPtr<MeshletGPUData> meshlets;
   uint32 meshlet_count;
-};
-
-struct MaterialGPUData {
-  uint32 albedo_idx;
-  uint32 normal_idx;
 };
 
 #ifndef __SLANG__

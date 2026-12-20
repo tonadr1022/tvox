@@ -28,6 +28,7 @@ public:
   std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);
   SDL_AppResult process_event(SDL_Event& event);
   SDL_AppResult process_frame();
+  void on_imgui() const;
   void shutdown();
 
 private:

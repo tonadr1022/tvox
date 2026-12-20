@@ -7,12 +7,11 @@
 #include "Renderer.hpp"
 #include "core/Assert.hpp"
 #include "instance_data_shared.h"
-#include "meshlet_pass_shared.h"
+#include "meshlet2_shared.h"
 #include "meshlet_shared.h"
 #include <NoGraphicsAPIUtility/math.hpp>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <vector>
 
 namespace gfx {
@@ -42,11 +41,12 @@ Renderer::ResidentModel::~ResidentModel() {
 }
 
 void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
-                                   const ImportedModel& model, std::span<const float3> positions) {
+                                   const ImportedModel& model) {
   std::vector<InstanceGPUData> instance_data;
-  std::vector<MeshGPUData> mesh_data;
+  std::vector<MeshletWorkItem> meshlet_work_items;
+  std::vector<Mesh2GPUData> mesh_data;
   std::vector<MaterialGPUData> material_data;
-  std::vector<MeshletCandidate> work;
+
   material_data.reserve(model.materials.size());
   for (const auto& material : model.materials) {
     material_data.push_back({
@@ -54,37 +54,44 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
         .normal_idx = resident.images.at(material.normal_idx).sampled_index().value(),
     });
   }
-  mesh_data.reserve(model.meshes.size());
-  for (const auto& mesh : model.meshes) {
-    mesh_data.push_back({mesh.material_idx, mesh.meshlet_base, mesh.meshlet_count});
+  mesh_data.resize(model.meshes.size());
+  instance_data.resize(model.mesh_draws.size());
+  resident.geometry_alloc =
+      geometry_manager_.allocate(model.vertices, model.indices, mesh_data, model.meshlet_triangles,
+                                 model.meshlet_vertices, model.meshlets, instance_data);
+
+  for (size_t i = 0; i < model.meshes.size(); ++i) {
+    const auto& mesh = model.meshes.at(i);
+    mesh_data[i] = Mesh2GPUData{
+        .meshlets = resident.geometry_alloc.meshlets.range.gpu + mesh.meshlet_base,
+        .meshlet_vertices = resident.geometry_alloc.meshlet_vertices.range.gpu,
+        .meshlet_triangles = resident.geometry_alloc.meshlet_triangles.range.gpu,
+        .vertices = resident.geometry_alloc.vertices.range.gpu,
+        .material_id = mesh.material_idx,
+    };
   }
-  for (const auto& position : positions) {
-    const auto model_transform =
-        math::set_translation(math::identity3x4(), float3{position.x, position.y, position.z});
-    for (const auto& item : model.mesh_draws) {
-      const auto& mesh = model.meshes.at(item.mesh_idx);
-      FATAL_IF(instance_data.size() >= UINT32_MAX || work.size() > UINT32_MAX - mesh.meshlet_count,
-               "Static model exceeds 32-bit draw limits");
-      const auto id = static_cast<uint32>(instance_data.size());
-      instance_data.push_back(
-          {.transform = model_transform * item.transform, .mesh_id = item.mesh_idx});
-      for (uint32 i = 0; i < mesh.meshlet_count; ++i) {
-        work.push_back({id, mesh.meshlet_base + i});
-      }
+
+  for (uint32_t instance_idx = 0; instance_idx < model.mesh_draws.size(); ++instance_idx) {
+    const auto& item = model.mesh_draws.at(instance_idx);
+    const auto& mesh = model.meshes.at(item.mesh_idx);
+    instance_data[instance_idx] = {.transform = item.transform, .mesh_id = item.mesh_idx};
+    for (uint32_t i = 0; i < mesh.meshlet_count; ++i) {
+      meshlet_work_items.push_back(MeshletWorkItem{
+          .instance_id = instance_idx,
+          .meshlet_idx_in_instance = i,
+      });
     }
   }
+
   resident.mesh_instance_count = instance_data.size();
 
   // All static geometry has one lifetime. Reserve one aligned range per stream.
   const auto aligned_bytes = []<typename T>(const std::vector<T>& stream) {
     return (stream.size() * sizeof(T) + 15) & ~size_t{15};
   };
+
   resident.geometry = gpu::create_gpu_heap(
-      device_,
-      aligned_bytes(model.vertices) + aligned_bytes(model.indices) + aligned_bytes(instance_data) +
-          aligned_bytes(mesh_data) + aligned_bytes(material_data) + aligned_bytes(model.meshlets) +
-          aligned_bytes(model.meshlet_vertices) + aligned_bytes(model.meshlet_triangles) +
-          aligned_bytes(work),
+      device_, aligned_bytes(material_data) + aligned_bytes(meshlet_work_items),
       gpu::MemoryType::gpu_only);
   FATAL_IF(!resident.geometry.owner, "Static model heap allocation failed");
   gpu::BumpAllocator storage(resident.geometry.range);
@@ -94,41 +101,58 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
     uploads.upload_buffer(gpu::gpu_range(allocation), {stream.data(), stream.size() * sizeof(T)});
     return allocation;
   };
-  resident.indices = gpu::gpu_range(upload_stream(model.indices));
-  resident.geometry_alloc = geometry_manager_.allocate(
-      uploads, model.vertices, model.indices, mesh_data, model.meshlet_triangles,
-      model.meshlet_vertices, model.meshlets, instance_data),
-  resident.data = {
-      .materials = upload_stream(material_data).gpu,
-      .candidates = upload_stream(work).gpu,
-      .candidate_count = static_cast<uint32>(work.size()),
+
+  // TODO: store this
+  auto material_alloc = material_buffer_.allocate(material_data);
+
+  uploads.upload_buffer(gpu::gpu_range(material_alloc.range),
+                        {material_data.data(), material_data.size() * sizeof(MaterialGPUData)});
+
+  uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.vertices.range),
+                        {model.vertices.data(), model.vertices.size() * sizeof(Vertex)});
+  uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.indices.range),
+                        {model.indices.data(), model.indices.size() * sizeof(uint32)});
+  uploads.upload_buffer(
+      gpu::gpu_range(resident.geometry_alloc.meshlet_vertices.range),
+      {model.meshlet_vertices.data(), model.meshlet_vertices.size() * sizeof(uint32)});
+  uploads.upload_buffer(
+      gpu::gpu_range(resident.geometry_alloc.meshlet_triangles.range),
+      {model.meshlet_triangles.data(), model.meshlet_triangles.size() * sizeof(MeshletTriangle)});
+  uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.meshlets.range),
+                        {model.meshlets.data(), model.meshlets.size() * sizeof(MeshletGPUData)});
+  uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.instance_datas.range),
+                        {instance_data.data(), instance_data.size() * sizeof(InstanceGPUData)});
+  ASSERT(!mesh_data.empty());
+  uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.meshes.range),
+                        {mesh_data.data(), mesh_data.size() * sizeof(Mesh2GPUData)});
+  data_ = {
+      .meshlet_work_items = upload_stream(meshlet_work_items),
+      .meshlet_work_item_cnt = static_cast<uint32>(meshlet_work_items.size()),
   };
 }
 
-void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                                  const float4x4& view_projection) const {
-  const auto frustum_planes = make_frustum_planes(view_projection);
-  for (const auto& model : resident_models_) {
-    const StaticModel& data = model->data;
-    const auto root = scratch.allocate_root<MeshletPassRoot>();
-    FATAL_IF(!root.cpu, "No room for mesh root");
-    ASSERT(model->geometry_alloc.vertices.range.gpu, "No vertex allocation");
-    *root.cpu = {.view_proj = view_projection,
-                 .vertices = model->geometry_alloc.vertices.range.gpu,
-                 .instances = model->geometry_alloc.instance_datas.range.gpu,
-                 .meshes = model->geometry_alloc.meshes.range.gpu,
-                 .materials = data.materials,
-                 .meshlets = model->geometry_alloc.meshlets.range.gpu,
-                 .meshlet_vertices = model->geometry_alloc.meshlet_vertices.range.gpu,
-                 .meshlet_triangles = model->geometry_alloc.meshlet_triangles.range.gpu,
-                 .candidates = data.candidates,
-                 .candidate_count = data.candidate_count};
-    for (size_t i = 0; i < frustum_planes.size(); ++i) {
-      root.cpu->frustum_planes[i] = frustum_planes[i];
-    }
-    gpu::draw_meshlets(commands, root.gpu,
-                       {1 + (data.candidate_count - 1) / MESHLET_TASK_GROUP_SIZE, 1, 1});
-  }
+void Renderer::draw_static_models([[maybe_unused]] gpu::CommandBuffer* commands,
+                                  [[maybe_unused]] gpu::BumpAllocator& scratch,
+                                  [[maybe_unused]] const float4x4& view_projection) const {
+  ASSERT(false);
+}
+
+void Renderer::draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                                   const float4x4& view_projection) const {
+  const auto root = scratch.allocate_root<Meshlet2PassRoot>();
+  FATAL_IF(!root.cpu, "No room for mesh root");
+  FATAL_IF(resident_models_.empty(), "No resident models");
+  const auto& model = *resident_models_.front();
+
+  ASSERT(material_buffer_.heaps_[0].heap.range.gpu, "No material allocation");
+  *root.cpu = Meshlet2PassRoot{
+      .view_proj = view_projection,
+      .materials = reinterpret_cast<MaterialGPUData*>(material_buffer_.heaps_[0].heap.range.gpu),
+      .meshlet_work_items = data_.meshlet_work_items.gpu,
+      .instances = model.geometry_alloc.instance_datas.range.gpu,
+      .meshes = model.geometry_alloc.meshes.range.gpu,
+  };
+  gpu::draw_meshlets(commands, root.gpu, {data_.meshlet_work_item_cnt, 1, 1});
 }
 
 } // namespace gfx

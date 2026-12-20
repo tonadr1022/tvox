@@ -11,6 +11,7 @@
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
+#include "meshlet2_shared.h"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include <cstddef>
@@ -56,6 +57,15 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
     pipelines[static_cast<size_t>(id)].reset(pipeline);
     LINFO("Created pipeline {}", name);
   };
+
+  const auto forward2_mesh =
+      shaders.load("meshlet2:mesh_main", ShaderStage::Mesh, MESHLET2_TASK_GROUP_SIZE);
+  const auto forward2_fragment = shaders.load("meshlet2:fs_main", ShaderStage::Fragment);
+  store(Pipeline::Forward2, "Forward2",
+        gpu::create_mesh_pso(device_, {.mesh = forward2_mesh.stage(),
+                                       .fragment = forward2_fragment.stage(),
+                                       .color_targets = {{.format = scene_format}},
+                                       .depth_format = depth_format}));
 
   const auto forward_task =
       shaders.load("meshlet:task_main", ShaderStage::Task, MESHLET_TASK_GROUP_SIZE);
@@ -217,7 +227,7 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
       }
       resident.images.push_back(std::move(*texture));
     }
-    upload_static_model(upload_queue, resident, *model, positions);
+    upload_static_model(upload_queue, resident, *model);
   }
 
   image_uploads.wait();
@@ -298,8 +308,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       gpu::set_depth_stencil(
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
-      gpu::bind_pso(commands, get_pipeline(Pipeline::Forward));
-      draw_static_models(commands, scratch, math::mul(projection, view));
+      gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
+      draw_static_models2(commands, scratch, math::mul(projection, view));
       gpu::end_render_pass(commands);
     }
 
@@ -326,32 +336,28 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 }
 
 void Renderer::on_imgui() const {
-  ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
-  if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::Text("%s  %u x %u", "Task / mesh", extent_.x, extent_.y);
-    size_t mesh_instances{};
-    size_t meshlet_candidates{};
-    for (const auto& model : resident_models_) {
-      mesh_instances += model->mesh_instance_count;
-      meshlet_candidates += model->data.candidate_count;
-    }
-    ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
-    ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
-    auto gpu_frame_timer_it = timestamp_stats_.timers.find("frame");
-    if (gpu_frame_timer_it != timestamp_stats_.timers.end()) {
-      const auto& gpu_frame_timer = gpu_frame_timer_it->second;
-      ImGui::Text("GPU frame %.2f ms (%.2f) max (%.2f) min", gpu_frame_timer.avg_ms(),
-                  gpu_frame_timer.max_ms(), gpu_frame_timer.min_ms());
-    }
-    for (const auto& [name, timer] : timestamp_stats_.timers) {
-      if (name == "frame") {
-        continue;
-      }
-      ImGui::Text("%s %.2f ms (%.2f) max (%.2f) min", name.c_str(), timer.avg_ms(), timer.max_ms(),
-                  timer.min_ms());
-    }
+  ImGui::Text("%s  %u x %u", "Task / mesh", extent_.x, extent_.y);
+  size_t mesh_instances{};
+  size_t meshlet_candidates{};
+  for (const auto& model : resident_models_) {
+    mesh_instances += model->mesh_instance_count;
+    meshlet_candidates += data_.meshlet_work_item_cnt;
   }
-  ImGui::End();
+  ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
+  ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);
+  auto gpu_frame_timer_it = timestamp_stats_.timers.find("frame");
+  if (gpu_frame_timer_it != timestamp_stats_.timers.end()) {
+    const auto& gpu_frame_timer = gpu_frame_timer_it->second;
+    ImGui::Text("GPU frame %.2f ms (%.2f) max (%.2f) min", gpu_frame_timer.avg_ms(),
+                gpu_frame_timer.max_ms(), gpu_frame_timer.min_ms());
+  }
+  for (const auto& [name, timer] : timestamp_stats_.timers) {
+    if (name == "frame") {
+      continue;
+    }
+    ImGui::Text("%s %.2f ms (%.2f) max (%.2f) min", name.c_str(), timer.avg_ms(), timer.max_ms(),
+                timer.min_ms());
+  }
 }
 
 void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {

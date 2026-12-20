@@ -1,0 +1,32 @@
+#pragma once
+
+#include "NoGraphicsAPIUtility/shader_types.h"
+#include "instance_data_shared.h"
+#include "material_shared.h"
+#include "read_ptr_shared.h"
+#include "vertex_shared.h"
+
+#define MESHLET2_TASK_GROUP_SIZE 32
+#define MESHLET2_MAX_VERTICES 64
+#define MESHLET2_MAX_TRIANGLES 126
+
+struct MeshletWorkItem {
+  uint32 instance_id;
+  uint32 meshlet_idx_in_instance;
+};
+
+struct Mesh2GPUData {
+  ReadPtr<MeshletGPUData> meshlets;
+  ReadPtr<uint32> meshlet_vertices;
+  ReadPtr<MeshletTriangle> meshlet_triangles;
+  ReadPtr<Vertex> vertices;
+  uint32 material_id;
+};
+
+struct Meshlet2PassRoot {
+  float4x4 view_proj;
+  ReadPtr<MaterialGPUData> materials;
+  ReadPtr<MeshletWorkItem> meshlet_work_items;
+  ReadPtr<InstanceGPUData> instances;
+  ReadPtr<Mesh2GPUData> meshes;
+};
