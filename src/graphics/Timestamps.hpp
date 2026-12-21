@@ -18,7 +18,7 @@ public:
   void write_timestamp_end(gpu::CommandBuffer* commands, const std::string& name);
 
   struct ReadResult {
-    double duration_ms;
+    double duration_us;
     uint64 begin;
     uint64 end;
     std::string name;

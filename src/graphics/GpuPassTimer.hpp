@@ -10,37 +10,37 @@ class GpuPassTimer {
 
 public:
   // Call when the GPU query for this pass resolves (e.g., 2-3 frames later)
-  void push_ms(double duration_ms) {
+  void push_us(double duration_us) {
     if (count_ == N) {
       sum_ -= samples_[index_];
     } else {
       ++count_;
     }
 
-    samples_[index_] = duration_ms;
-    sum_ += duration_ms;
+    samples_[index_] = duration_us;
+    sum_ += duration_us;
     index_ = (index_ + 1) % N;
   }
 
-  double avg_ms() const {
+  double avg_us() const {
     return count_ > 0 ? sum_ / static_cast<double>(count_) : 0.0;
   }
 
-  double min_ms() const {
+  double min_us() const {
     if (count_ == 0) {
       return 0.0;
     }
     return *std::min_element(samples_.begin(), samples_.begin() + count_);
   }
 
-  double max_ms() const {
+  double max_us() const {
     if (count_ == 0) {
       return 0.0;
     }
     return *std::max_element(samples_.begin(), samples_.begin() + count_);
   }
 
-  double last_ms() const {
+  double last_us() const {
     if (count_ == 0) {
       return 0.0;
     }

@@ -37,10 +37,10 @@ std::span<TimestampManager::ReadResult> TimestampManager::read_and_clear(gpu::De
     const uint64 begin = timestamps_[pair.begin_idx];
     const uint64 end = timestamps_[pair.end_idx];
 
-    constexpr double ns_per_ms = 1'000'000.0;
-    const double duration_ms = static_cast<double>(end - begin) *
-                               gpu::get_device_caps(device).timestamp_period_ns / ns_per_ms;
-    result_cache_.push_back({duration_ms, begin, end, name});
+    constexpr double ns_per_us = 1'000.0;
+    const double duration_us = static_cast<double>(end - begin) *
+                               gpu::get_device_caps(device).timestamp_period_ns / ns_per_us;
+    result_cache_.push_back({duration_us, begin, end, name});
   }
 
   curr_timestamp_idx_ = 0;
@@ -49,6 +49,7 @@ std::span<TimestampManager::ReadResult> TimestampManager::read_and_clear(gpu::De
 
   return result_cache_;
 }
+
 ScopedTimestampRecorder::ScopedTimestampRecorder(TimestampManager& manager,
                                                  gpu::CommandBuffer* commands, std::string name)
     : manager_(manager), commands_(commands), name_(std::move(name)) {

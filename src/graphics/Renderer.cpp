@@ -120,10 +120,7 @@ Renderer::Renderer(gpu::Device* device)
     frame.pool = gpu::create_command_pool(device_);
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),
                                          gpu::MemoryType::cpu_visible);
-    frame.gpu_only_scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),
-                                                  gpu::MemoryType::gpu_only);
-    FATAL_IF(!frame.pool || !frame.scratch.owner || !frame.gpu_only_scratch.owner,
-             "Cannot allocate frame resources");
+    FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
   }
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
@@ -146,7 +143,6 @@ Renderer::~Renderer() {
   for (auto& frame : frames_) {
     gpu::destroy_command_pool(frame.pool);
     gpu::destroy_gpu_heap(frame.scratch);
-    gpu::destroy_gpu_heap(frame.gpu_only_scratch);
     frame = {};
   }
   pipelines_ = {};
@@ -262,7 +258,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     { // read timestamps back
       auto read_result = frame.timestamps.read_and_clear(device_, frame.pool);
       for (const auto& result : read_result) {
-        timestamp_stats_.timers[result.name].push_ms(result.duration_ms);
+        timestamp_stats_.timers[result.name].push_us(result.duration_us);
       }
     }
 
@@ -272,9 +268,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   delete_queue_.tick();
   gpu::reset_command_pool(frame.pool);
   gpu::BumpAllocator scratch{frame.scratch.range, gpu::get_device_caps(device_).root_alignment};
-  gpu::BumpAllocator gpu_only_scratch{frame.gpu_only_scratch.range, 16};
 
-  buffer_allocators_[frame_index_].clear();
+  auto& frame_gpu_allocator = buffer_allocators_[frame_index_];
+  frame_gpu_allocator.clear();
 
   auto* commands = gpu::begin_commands(frame.pool);
   const auto drawable = gpu::acquire(commands);
@@ -313,15 +309,15 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     using gpu::Access;
     using gpu::Stage;
 
-    const auto meshlet_cull_output = gpu_only_scratch.allocate<MeshDispatchParams>();
-    FATAL_IF(!meshlet_cull_output.gpu, "No room for meshlet dispatch arguments");
+    const auto meshlet_cull_output = frame_gpu_allocator.allocate<MeshDispatchParams>(1);
+    FATAL_IF(!meshlet_cull_output.range.gpu, "No room for meshlet dispatch arguments");
 
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "meshlet_cull_prep");
       gpu::bind_pso(commands, get_pipeline(Pipeline::MeshletCullPrep));
       const auto root = scratch.allocate_root<MeshletCullPrepPassRoot>();
       FATAL_IF(!root.cpu, "No room for meshlet cull prep root");
-      *root.cpu = MeshletCullPrepPassRoot{.output_dispatch = meshlet_cull_output.gpu};
+      *root.cpu = MeshletCullPrepPassRoot{.output_dispatch = meshlet_cull_output.range.gpu};
       gpu::dispatch(commands, root.gpu, {1, 1, 1});
     }
 
@@ -336,7 +332,6 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       FATAL_IF(!root.cpu, "No room for meshlet cull root");
       ASSERT(!resident_models_.empty(), "No resident models");
       ASSERT(data_.meshlet_ranges.gpu, "No meshlet ranges");
-      auto& frame_gpu_allocator = buffer_allocators_[frame_index_];
       meshlet_work_items_alloc =
           frame_gpu_allocator.allocate<MeshletWorkItem>(data_.meshlet_work_item_cnt);
 
@@ -345,9 +340,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           .meshlet_ranges = data_.meshlet_ranges.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
           .output_work_items = meshlet_work_items_alloc.range.gpu,
-          .output_dispatch = meshlet_cull_output.gpu,
+          .output_dispatch = meshlet_cull_output.range.gpu,
       };
-      // Each group consumes one range, with one meshlet per active lane.
       gpu::dispatch(commands, root.gpu, {data_.meshlet_range_cnt, 1, 1});
     }
 
@@ -370,7 +364,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
       gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
-      draw_static_models2(commands, scratch, math::mul(projection, view), meshlet_cull_output,
+      draw_static_models2(commands, scratch, math::mul(projection, view), meshlet_cull_output.range,
                           meshlet_work_items_alloc.range);
       gpu::end_render_pass(commands);
     }
@@ -410,15 +404,15 @@ void Renderer::on_imgui() const {
   auto gpu_frame_timer_it = timestamp_stats_.timers.find("frame");
   if (gpu_frame_timer_it != timestamp_stats_.timers.end()) {
     const auto& gpu_frame_timer = gpu_frame_timer_it->second;
-    ImGui::Text("GPU frame %.2f ms (%.2f) max (%.2f) min", gpu_frame_timer.avg_ms(),
-                gpu_frame_timer.max_ms(), gpu_frame_timer.min_ms());
+    ImGui::Text("GPU frame %.2f ms (%.2f) max (%.2f) min", gpu_frame_timer.avg_us(),
+                gpu_frame_timer.max_us(), gpu_frame_timer.min_us());
   }
   for (const auto& [name, timer] : timestamp_stats_.timers) {
     if (name == "frame") {
       continue;
     }
-    ImGui::Text("%s %.2f ms (%.2f) max (%.2f) min", name.c_str(), timer.avg_ms(), timer.max_ms(),
-                timer.min_ms());
+    ImGui::Text("%s %.2f ms (%.2f) max (%.2f) min", name.c_str(), timer.avg_us() / 1000.f,
+                timer.max_us() / 1000.f, timer.min_us() / 1000.f);
   }
 }
 

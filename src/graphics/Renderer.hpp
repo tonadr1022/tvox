@@ -47,7 +47,6 @@ private:
   struct Frame {
     gpu::CommandPool* pool{};
     gpu::GpuHeap scratch{};
-    gpu::GpuHeap gpu_only_scratch{};
     gpu::TimelinePoint completion{};
 
     TimestampManager timestamps;
@@ -63,8 +62,6 @@ private:
     gpu::GpuHeap geometry{};
     size_t mesh_instance_count{};
     std::vector<Texture> images;
-    // StaticModel data{};
-    // Allocation<MaterialGPUData> materials;
     ModelGeometryAllocation geometry_alloc;
   };
 
