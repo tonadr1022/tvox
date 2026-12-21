@@ -21,6 +21,7 @@ struct Mesh2GPUData {
   ReadPtr<MeshletTriangle> meshlet_triangles;
   ReadPtr<Vertex> vertices;
   uint32 material_id;
+  uint32 meshlet_count;
 };
 
 struct Meshlet2PassRoot {

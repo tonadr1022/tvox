@@ -69,6 +69,7 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
         .meshlet_triangles = resident.geometry_alloc.meshlet_triangles.range.gpu,
         .vertices = resident.geometry_alloc.vertices.range.gpu,
         .material_id = mesh.material_idx,
+        .meshlet_count = mesh.meshlet_count,
     };
   }
 
@@ -127,7 +128,8 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
   uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.meshes.range),
                         {mesh_data.data(), mesh_data.size() * sizeof(Mesh2GPUData)});
   data_ = {
-      .meshlet_ranges = upload_stream(meshlet_ranges),
+      .meshlet_ranges = storage.allocate<MeshletRange>(meshlet_ranges.size()),
+      // .meshlet_ranges = upload_stream(meshlet_ranges),
       .meshlet_work_item_cnt = meshlet_work_item_count,
       .meshlet_range_cnt = static_cast<uint32>(meshlet_ranges.size()),
   };

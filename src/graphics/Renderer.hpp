@@ -80,6 +80,8 @@ private:
   enum class Pipeline : size_t {
     Forward,
     Forward2,
+    InstanceCull,
+    InstanceCullPrep,
     MeshletCull,
     MeshletCullPrep,
     PostProcess,
