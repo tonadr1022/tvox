@@ -18,6 +18,8 @@ struct MeshDispatchParams {
 };
 
 struct MeshletCullPassRoot {
+  float4x4 view_proj;
+  float4 frustum_planes[6];
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshletRange> meshlet_ranges;
   ReadPtr<Mesh2GPUData> meshes;

@@ -16,7 +16,6 @@
 #include "meshlet2_shared.h"
 #include "meshlet_cull_prep_shared.h"
 #include "meshlet_cull_shared.h"
-#include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include <cstddef>
 #include <expected>
@@ -37,6 +36,23 @@ namespace {
 constexpr auto scene_format = gpu::Format::rgba32_float;
 constexpr auto depth_format = gpu::Format::d32_float;
 constexpr auto display_format = gpu::Format::bgra8_unorm;
+
+std::array<float4, 6> make_frustum_planes(const float4x4& view_projection) {
+  const float4& r0 = view_projection.rows[0];
+  const float4& r1 = view_projection.rows[1];
+  const float4& r2 = view_projection.rows[2];
+  const float4& r3 = view_projection.rows[3];
+
+  std::array<float4, 6> planes{
+      r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2,
+  };
+  for (float4& plane : planes) {
+    const float normal_length = math::length(float3{plane.x, plane.y, plane.z});
+    FATAL_IF(normal_length <= 0.0f, "Invalid camera frustum plane");
+    plane /= normal_length;
+  }
+  return planes;
+}
 
 } // namespace
 
@@ -86,18 +102,6 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
   store(Pipeline::Forward2, "Forward2",
         gpu::create_mesh_pso(device_, {.mesh = forward2_mesh.stage(),
                                        .fragment = forward2_fragment.stage(),
-                                       .color_targets = {{.format = scene_format}},
-                                       .depth_format = depth_format}));
-
-  const auto forward_task =
-      shaders.load("meshlet:task_main", ShaderStage::Task, MESHLET_TASK_GROUP_SIZE);
-  const auto forward_mesh =
-      shaders.load("meshlet:mesh_main", ShaderStage::Mesh, MESHLET_TASK_GROUP_SIZE);
-  const auto forward_fragment = shaders.load("meshlet:fs_main", ShaderStage::Fragment);
-  store(Pipeline::Forward, "Forward",
-        gpu::create_mesh_pso(device_, {.task = forward_task.stage(),
-                                       .mesh = forward_mesh.stage(),
-                                       .fragment = forward_fragment.stage(),
                                        .color_targets = {{.format = scene_format}},
                                        .depth_format = depth_format}));
 
@@ -308,6 +312,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     projection[1][1] *= -1.f;
     const auto view =
         math::look_at_rh(camera.position, camera.position + camera.forward, float3(0, 1, 0));
+    const auto view_proj = projection * view;
 
     const auto imgui_textures = update_imgui_textures();
     if (!imgui_textures) {
@@ -351,7 +356,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
           .output_meshlet_ranges = meshlet_range_buf.range.gpu,
           .meshlet_cull_dispatch_params = meshlet_cull_dispatch_params.range.gpu,
-          .instance_count = static_cast<uint32>(resident_models_.front()->mesh_instance_count),
+          .instance_count = resident_models_.front()->mesh_instance_count,
       };
 
       uint32 group_count_x =
@@ -391,12 +396,18 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           frame_gpu_allocator.allocate<MeshletDraw>(resident_models_[0]->meshlet_draw_count);
 
       *root.cpu = MeshletCullPassRoot{
+          .view_proj = view_proj,
           .instances = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
           .meshlet_ranges = meshlet_range_buf.range.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
           .output_meshlet_draws = meshlet_draws_alloc.range.gpu,
           .meshlet_draw_dispatch_params = meshlet_draw_dispatch_params.range.gpu,
       };
+      auto frustum_planes = make_frustum_planes(view_proj);
+      for (size_t i = 0; i < frustum_planes.size(); ++i) {
+        root.cpu->frustum_planes[i] = frustum_planes[i];
+      }
+
       gpu::dispatch_indirect(commands, root.gpu,
                              gpu::gpu_range(meshlet_cull_dispatch_params.range));
     }
@@ -420,8 +431,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
       gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
-      draw_static_models(commands, scratch, math::mul(projection, view),
-                         meshlet_draw_dispatch_params.range, meshlet_draws_alloc.range);
+      draw_static_models(commands, scratch, view_proj, meshlet_draw_dispatch_params.range,
+                         meshlet_draws_alloc.range);
       gpu::end_render_pass(commands);
     }
 

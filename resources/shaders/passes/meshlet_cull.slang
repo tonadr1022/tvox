@@ -18,8 +18,23 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
   const MeshletRange meshlet_range = g_root.meshlet_ranges[group_idx];
   const InstanceGPUData instance = g_root.instances[meshlet_range.instance_id];
   const Mesh2GPUData mesh = g_root.meshes[instance.mesh_id];
+  const MeshletGPUData meshlet =
+      mesh.meshlets[meshlet_range.meshlet_base_id_in_instance + thread_idx];
 
-  bool visible = thread_idx < meshlet_range.meshlet_count; // TODO: culling
+  bool visible = thread_idx < meshlet_range.meshlet_count;
+  if (visible) {
+    const float3 center = mul(instance.transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
+    const float3 axis_x = mul(instance.transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+    const float3 axis_y = mul(instance.transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
+    const float3 axis_z = mul(instance.transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
+    const float radius =
+        meshlet.center_radius.w * max(length(axis_x), max(length(axis_y), length(axis_z)));
+    for (uint plane_idx = 0; plane_idx < 6; ++plane_idx) {
+      const float4 plane = g_root.frustum_planes[plane_idx];
+      visible = visible && dot(plane.xyz, center) + plane.w >= -radius;
+    }
+    // TODO: cone + hi-z
+  }
 
   uint output_thread_idx = 0;
   if (visible) {

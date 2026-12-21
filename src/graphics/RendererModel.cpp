@@ -1,7 +1,6 @@
 #include "ModelLoad.hpp"
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "NoGraphicsAPI/types.h"
-#include "NoGraphicsAPIUtility/shader_types.h"
 #include "NoGraphicsAPIUtility/upload_queue.hpp"
 #include "Renderer.hpp"
 #include "core/Assert.hpp"
@@ -9,31 +8,10 @@
 #include "meshlet2_shared.h"
 #include "meshlet_shared.h"
 #include <NoGraphicsAPIUtility/math.hpp>
-#include <array>
 #include <cstddef>
 #include <vector>
 
 namespace gfx {
-namespace {
-
-std::array<float4, 6> make_frustum_planes(const float4x4& view_projection) {
-  const float4& r0 = view_projection.rows[0];
-  const float4& r1 = view_projection.rows[1];
-  const float4& r2 = view_projection.rows[2];
-  const float4& r3 = view_projection.rows[3];
-
-  std::array<float4, 6> planes{
-      r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2,
-  };
-  for (float4& plane : planes) {
-    const float normal_length = math::length(float3{plane.x, plane.y, plane.z});
-    FATAL_IF(normal_length <= 0.0f, "Invalid camera frustum plane");
-    plane /= normal_length;
-  }
-  return planes;
-}
-
-} // namespace
 
 void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
                                    const ImportedModel& model) {

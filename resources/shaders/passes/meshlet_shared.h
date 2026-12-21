@@ -3,6 +3,10 @@
 #include "read_ptr_shared.h"
 #include <NoGraphicsAPIUtility/shader_types.h>
 
+#define MESHLET_TASK_GROUP_SIZE 32
+#define MESHLET_MAX_VERTICES 64
+#define MESHLET_MAX_TRIANGLES 126
+
 struct MeshletGPUData {
   uint32 vertex_offset;
   uint32 triangle_offset;

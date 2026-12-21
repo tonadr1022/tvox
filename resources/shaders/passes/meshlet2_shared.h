@@ -3,6 +3,7 @@
 #include "NoGraphicsAPIUtility/shader_types.h"
 #include "instance_data_shared.h"
 #include "material_shared.h"
+#include "meshlet_shared.h"
 #include "read_ptr_shared.h"
 #include "vertex_shared.h"
 

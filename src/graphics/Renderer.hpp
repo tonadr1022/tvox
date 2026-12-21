@@ -78,7 +78,6 @@ private:
   void present(gpu::CommandBuffer* commands, Frame& frame);
 
   enum class Pipeline : size_t {
-    Forward,
     Forward2,
     InstanceCull,
     InstanceCullPrep,
