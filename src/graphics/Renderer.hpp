@@ -1,8 +1,8 @@
 #pragma once
 #include "GeometryManager.hpp"
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
-#include "NoGraphicsAPIUtility/heap_allocator.hpp"
 #include "TextureHeap.hpp"
+#include "graphics/BufferAllocator.hpp"
 #include "graphics/Timestamps.hpp"
 #include "meshlet2_shared.h"
 #include "meshlet_cull_shared.h"
@@ -70,11 +70,10 @@ private:
 
   void upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
                            const ImportedModel& model);
-  void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                          const float4x4& view_projection) const;
   void draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                            const float4x4& view_projection,
-                           gpu::GpuCpuRange<MeshDispatchParams> draw_buf) const;
+                           gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
+                           gpu::GpuCpuRange<MeshletWorkItem> work_items) const;
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
@@ -109,7 +108,6 @@ private:
   std::vector<std::unique_ptr<ResidentModel>> resident_models_;
   struct AllData2 {
     gpu::GpuCpuRange<MeshletRange> meshlet_ranges;
-    std::array<gpu::GpuCpuRange<MeshletWorkItem>, frames_in_flight> scratch_meshlet_work_items;
     uint32 meshlet_work_item_cnt{};
     uint32 meshlet_range_cnt{};
   } data_;
@@ -123,6 +121,9 @@ private:
 
   // TODO: resizeable single heap
   MultiHeapAllocator material_buffer_{device_};
+
+  MultiHeapAllocator buffer_allocators_[frames_in_flight] = {MultiHeapAllocator{device_},
+                                                             MultiHeapAllocator{device_}};
 
   TimestampStatCache timestamp_stats_;
   struct Stats {

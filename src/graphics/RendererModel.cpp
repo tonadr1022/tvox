@@ -94,11 +94,7 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
 
   // All static geometry has one lifetime. Reserve one aligned range per stream.
   const size_t range_bytes = (meshlet_ranges.size() * sizeof(MeshletRange) + 15) & ~size_t{15};
-  const size_t work_item_bytes =
-      (meshlet_work_item_count * sizeof(MeshletWorkItem) + 15) & ~size_t{15};
-
-  resident.geometry = gpu::create_gpu_heap(
-      device_, range_bytes + frames_in_flight * work_item_bytes, gpu::MemoryType::gpu_only);
+  resident.geometry = gpu::create_gpu_heap(device_, range_bytes, gpu::MemoryType::gpu_only);
   FATAL_IF(!resident.geometry.owner, "Static model heap allocation failed");
   gpu::BumpAllocator storage(resident.geometry.range);
   const auto upload_stream = [&]<typename T>(const std::vector<T>& stream) {
@@ -136,21 +132,12 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
       .meshlet_work_item_cnt = meshlet_work_item_count,
       .meshlet_range_cnt = static_cast<uint32>(meshlet_ranges.size()),
   };
-  for (auto& work_items : data_.scratch_meshlet_work_items) {
-    work_items = storage.allocate<MeshletWorkItem>(meshlet_work_item_count);
-    FATAL_IF(!work_items.gpu, "Meshlet work item allocation failed");
-  }
-}
-
-void Renderer::draw_static_models([[maybe_unused]] gpu::CommandBuffer* commands,
-                                  [[maybe_unused]] gpu::BumpAllocator& scratch,
-                                  [[maybe_unused]] const float4x4& view_projection) const {
-  ASSERT(false);
 }
 
 void Renderer::draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                                    const float4x4& view_projection,
-                                   gpu::GpuCpuRange<MeshDispatchParams> draw_buf) const {
+                                   gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
+                                   gpu::GpuCpuRange<MeshletWorkItem> work_items) const {
   const auto root = scratch.allocate_root<Meshlet2PassRoot>();
   FATAL_IF(!root.cpu, "No room for mesh root");
   FATAL_IF(resident_models_.empty(), "No resident models");
@@ -160,7 +147,7 @@ void Renderer::draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAlloca
   *root.cpu = Meshlet2PassRoot{
       .view_proj = view_projection,
       .materials = reinterpret_cast<MaterialGPUData*>(material_buffer_.heaps_[0].heap.range.gpu),
-      .meshlet_work_items = data_.scratch_meshlet_work_items[frame_index_].gpu,
+      .meshlet_work_items = work_items.gpu,
       .instances = model.geometry_alloc.instance_datas.range.gpu,
       .meshes = model.geometry_alloc.meshes.range.gpu,
   };

@@ -125,7 +125,6 @@ Renderer::Renderer(gpu::Device* device)
     FATAL_IF(!frame.pool || !frame.scratch.owner || !frame.gpu_only_scratch.owner,
              "Cannot allocate frame resources");
   }
-
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
   // TODO: maybe something other than 16 samplers...
@@ -275,6 +274,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   gpu::BumpAllocator scratch{frame.scratch.range, gpu::get_device_caps(device_).root_alignment};
   gpu::BumpAllocator gpu_only_scratch{frame.gpu_only_scratch.range, 16};
 
+  buffer_allocators_[frame_index_].clear();
+
   auto* commands = gpu::begin_commands(frame.pool);
   const auto drawable = gpu::acquire(commands);
   if (!drawable.render_view) {
@@ -327,6 +328,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
                  Access::shader_read | Access::shader_write);
 
+    Allocation<MeshletWorkItem> meshlet_work_items_alloc{};
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "meshlet_cull");
       gpu::bind_pso(commands, get_pipeline(Pipeline::MeshletCull));
@@ -334,11 +336,15 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       FATAL_IF(!root.cpu, "No room for meshlet cull root");
       ASSERT(!resident_models_.empty(), "No resident models");
       ASSERT(data_.meshlet_ranges.gpu, "No meshlet ranges");
+      auto& frame_gpu_allocator = buffer_allocators_[frame_index_];
+      meshlet_work_items_alloc =
+          frame_gpu_allocator.allocate<MeshletWorkItem>(data_.meshlet_work_item_cnt);
+
       *root.cpu = MeshletCullPassRoot{
           .instances = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
           .meshlet_ranges = data_.meshlet_ranges.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
-          .output_work_items = data_.scratch_meshlet_work_items[frame_index_].gpu,
+          .output_work_items = meshlet_work_items_alloc.range.gpu,
           .output_dispatch = meshlet_cull_output.gpu,
       };
       // Each group consumes one range, with one meshlet per active lane.
@@ -364,7 +370,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
       gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
-      draw_static_models2(commands, scratch, math::mul(projection, view), meshlet_cull_output);
+      draw_static_models2(commands, scratch, math::mul(projection, view), meshlet_cull_output,
+                          meshlet_work_items_alloc.range);
       gpu::end_render_pass(commands);
     }
 
