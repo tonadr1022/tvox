@@ -9,8 +9,4 @@ void cs_main() {
   g_root.output_dispatch->group_count_x.store(0);
   g_root.output_dispatch->group_count_y = 1;
   g_root.output_dispatch->group_count_z = 1;
-  g_root.meshlet_cull_dispatch.group_count_x.store(
-      g_root.instance_cull_visible_count_output.count.load());
-  g_root.meshlet_cull_dispatch.group_count_y = 1;
-  g_root.meshlet_cull_dispatch.group_count_z = 1;
 }

@@ -41,7 +41,7 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint dispatch_thread_idx: SV_Dis
   if (thread_idx == 0) {
     uint visible_count = s_meshlet_cull_work_group_item_count.load();
     if (visible_count > 0) {
-      s_base = g_root.output_vis_count.count.add(visible_count);
+      s_base = g_root.output_vis_count.group_count_x.add(visible_count);
     }
   }
 
