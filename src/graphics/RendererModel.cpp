@@ -127,12 +127,8 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
   ASSERT(!mesh_data.empty());
   uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.meshes.range),
                         {mesh_data.data(), mesh_data.size() * sizeof(Mesh2GPUData)});
-  data_ = {
-      .meshlet_ranges = storage.allocate<MeshletRange>(meshlet_ranges.size()),
-      // .meshlet_ranges = upload_stream(meshlet_ranges),
-      .meshlet_work_item_cnt = meshlet_work_item_count,
-      .meshlet_range_cnt = static_cast<uint32>(meshlet_ranges.size()),
-  };
+  resident.meshlet_work_item_cnt = meshlet_work_item_count;
+  resident.meshlet_range_max_cnt = static_cast<uint32>(meshlet_ranges.size());
 }
 
 } // namespace gfx

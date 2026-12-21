@@ -65,6 +65,8 @@ private:
     std::vector<Texture> images;
     ModelGeometryAllocation geometry_alloc;
     MaterialHandle material_alloc;
+    uint32 meshlet_work_item_cnt;
+    uint32 meshlet_range_max_cnt;
   };
 
   void upload_static_model(gpu::UploadQueue& uploads, Model& resident, const ImportedModel& model);
@@ -106,11 +108,6 @@ private:
   gpu::DeleteQueue delete_queue_;
   GeometryManager geometry_manager_;
   std::vector<std::unique_ptr<Model>> resident_models_;
-  struct AllData2 {
-    gpu::GpuCpuRange<MeshletRange> meshlet_ranges;
-    uint32 meshlet_work_item_cnt{};
-    uint32 meshlet_range_cnt{};
-  } data_;
 
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture scene_color_;

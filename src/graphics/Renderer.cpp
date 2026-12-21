@@ -340,6 +340,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
                  Access::shader_read | Access::shader_write);
 
     const auto instance_cull_output = frame_gpu_allocator.allocate<VisibleCount>(1);
+    const auto meshlet_range_buf =
+        frame_gpu_allocator.allocate<MeshletRange>(resident_models_.front()->meshlet_range_max_cnt);
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "instance_cull");
       gpu::bind_pso(commands, get_pipeline(Pipeline::InstanceCull));
@@ -348,7 +350,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       *root.cpu = InstanceCullPassRoot{
           .instance_datas = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
-          .output_meshlet_ranges = data_.meshlet_ranges.gpu,
+          .output_meshlet_ranges = meshlet_range_buf.range.gpu,
           .output_vis_count = instance_cull_output.range.gpu,
           .instance_count = static_cast<uint32>(resident_models_.front()->mesh_instance_count),
       };
@@ -388,13 +390,13 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       const auto root = scratch.allocate_root<MeshletCullPassRoot>();
       FATAL_IF(!root.cpu, "No room for meshlet cull root");
       ASSERT(!resident_models_.empty(), "No resident models");
-      ASSERT(data_.meshlet_ranges.gpu, "No meshlet ranges");
+      // TODO: none of this bs
       meshlet_work_items_alloc =
-          frame_gpu_allocator.allocate<MeshletWorkItem>(data_.meshlet_work_item_cnt);
+          frame_gpu_allocator.allocate<MeshletWorkItem>(resident_models_[0]->meshlet_work_item_cnt);
 
       *root.cpu = MeshletCullPassRoot{
           .instances = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
-          .meshlet_ranges = data_.meshlet_ranges.gpu,
+          .meshlet_ranges = meshlet_range_buf.range.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
           .output_work_items = meshlet_work_items_alloc.range.gpu,
           .output_dispatch = meshlet_cull_output.range.gpu,
@@ -475,7 +477,7 @@ void Renderer::on_imgui() const {
   size_t meshlet_candidates{};
   for (const auto& model : resident_models_) {
     mesh_instances += model->mesh_instance_count;
-    meshlet_candidates += data_.meshlet_work_item_cnt;
+    meshlet_candidates += model->meshlet_work_item_cnt;
   }
   ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
   ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);

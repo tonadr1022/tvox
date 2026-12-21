@@ -3,36 +3,43 @@
 
 GPU_ROOT(InstanceCullPassRoot, g_root)
 
-groupshared Atomic<uint> s_visible_count;
+groupshared Atomic<uint> s_meshlet_cull_work_group_item_count;
 groupshared uint s_base;
 
 [shader("compute")]
 [numthreads(MESHLET2_TASK_GROUP_SIZE, 1, 1)]
 void cs_main(uint thread_idx: SV_GroupThreadID, uint dispatch_thread_idx: SV_DispatchThreadID) {
+  // TODO: bound check
+
   if (thread_idx == 0) {
-    s_visible_count.store(0);
+    s_meshlet_cull_work_group_item_count.store(0);
   }
 
   GroupMemoryBarrierWithGroupSync();
 
-  const InstanceGPUData instance = g_root.instance_datas[dispatch_thread_idx];
-  bool visible = instance.mesh_id != 0xFFFFFFFF;
-  const Mesh2GPUData mesh = g_root.meshes[instance.mesh_id];
+  bool visible = dispatch_thread_idx < g_root.instance_count;
+  uint meshlet_cull_work_group_item_count_for_mesh = 0;
+  uint meshlet_count = 0;
+  if (visible) {
+    const InstanceGPUData instance = g_root.instance_datas[dispatch_thread_idx];
+    visible = visible && instance.mesh_id != 0xFFFFFFFF;
+    const Mesh2GPUData mesh = g_root.meshes[instance.mesh_id];
 
-  visible = visible && dispatch_thread_idx < g_root.instance_count;
-
-  uint meshlet_range_count_for_mesh =
-      (mesh.meshlet_count + MESHLET2_TASK_GROUP_SIZE - 1) / MESHLET2_TASK_GROUP_SIZE;
+    meshlet_cull_work_group_item_count_for_mesh =
+        (mesh.meshlet_count + MESHLET2_TASK_GROUP_SIZE - 1) / MESHLET2_TASK_GROUP_SIZE;
+    meshlet_count = mesh.meshlet_count;
+  }
 
   uint output_thread_idx = 0;
   if (visible) {
-    output_thread_idx = s_visible_count.add(meshlet_range_count_for_mesh);
+    output_thread_idx =
+        s_meshlet_cull_work_group_item_count.add(meshlet_cull_work_group_item_count_for_mesh);
   }
 
   GroupMemoryBarrierWithGroupSync();
 
   if (thread_idx == 0) {
-    uint visible_count = s_visible_count.load();
+    uint visible_count = s_meshlet_cull_work_group_item_count.load();
     if (visible_count > 0) {
       s_base = g_root.output_vis_count.count.add(visible_count);
     }
@@ -41,14 +48,16 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint dispatch_thread_idx: SV_Dis
   GroupMemoryBarrierWithGroupSync();
 
   if (visible) {
-    for (uint work_item_idx = 0, i = 0; work_item_idx < mesh.meshlet_count;
-         work_item_idx += MESHLET2_TASK_GROUP_SIZE, i++) {
+    for (uint meshlet_cull_item_i = 0;
+         meshlet_cull_item_i < meshlet_cull_work_group_item_count_for_mesh; meshlet_cull_item_i++) {
+      uint base_idx = meshlet_cull_item_i * MESHLET2_TASK_GROUP_SIZE;
       MeshletRange meshlet_range;
       meshlet_range.instance_id = dispatch_thread_idx;
-      meshlet_range.meshlet_base_id_in_instance = work_item_idx;
-      meshlet_range.meshlet_count =
-          min(MESHLET2_TASK_GROUP_SIZE, mesh.meshlet_count - work_item_idx);
-      g_root.output_meshlet_ranges[s_base + output_thread_idx + i] = meshlet_range;
+      meshlet_range.meshlet_base_id_in_instance = base_idx;
+      meshlet_range.meshlet_count = min(MESHLET2_TASK_GROUP_SIZE, meshlet_count - base_idx);
+      meshlet_range.pad = 0;
+      g_root.output_meshlet_ranges[s_base + output_thread_idx + meshlet_cull_item_i] =
+          meshlet_range;
     }
   }
 

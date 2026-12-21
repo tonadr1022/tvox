@@ -1,10 +1,11 @@
 #pragma once
 
 #include "NoGraphicsAPIUtility/shader_types.h"
+#include "read_ptr_shared.h"
 
 struct VisibleCount {
-  uint32 count;
-  uint3 pad[3];
+  Atomic<uint32> count;
+  uint3 paddington[3];
 };
 
 struct InstanceCullPrepPassRoot {
