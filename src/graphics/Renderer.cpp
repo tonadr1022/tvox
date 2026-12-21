@@ -61,12 +61,6 @@ void Renderer::DestroyPipeline::operator()(gpu::PSO* pipeline) const {
 }
 
 Renderer::Pipelines Renderer::create_graphics_pipelines() {
-#ifndef __APPLE__
-  FATAL("TODO support linux windows when adding vulkan support");
-#endif
-  FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
-           "NoGraphicsAPI device does not support timestamps, cannot measure GPU frame time");
-
   const CookedShaderLibrary shaders{core::resource_path("shaders")};
   using ShaderStage = ShaderStageKind;
   Pipelines pipelines;
@@ -131,6 +125,9 @@ Renderer::Renderer(gpu::Device* device)
       latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(device_)}),
       delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())),
       geometry_manager_(device), material_mgr_(device_) {
+  FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
+           "NoGraphicsAPI device does not support timestamps, cannot measure GPU frame time");
+
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),

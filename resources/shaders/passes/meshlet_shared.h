@@ -1,7 +1,6 @@
 #pragma once
 
-#include "read_ptr_shared.h"
-#include <NoGraphicsAPIUtility/shader_types.h>
+#include "shader_base.h"
 
 #define MESHLET_TASK_GROUP_SIZE 32
 #define MESHLET_MAX_VERTICES 64

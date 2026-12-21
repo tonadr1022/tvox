@@ -1,4 +1,6 @@
-#include "NoGraphicsAPI/shader.slang"
+#include "shader_base.h"
+#include <NoGraphicsAPI/shader.slang>
+
 #include "post_process_shared.h"
 
 GPU_ROOT(PostProcessRoot, g_root)

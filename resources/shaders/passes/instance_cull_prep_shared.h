@@ -1,6 +1,6 @@
 #pragma once
 
-#include "read_ptr_shared.h"
+#include "shader_base.h"
 
 struct ComputeDispatchParams {
   Atomic<uint32> group_count_x;

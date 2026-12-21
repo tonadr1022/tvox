@@ -2,7 +2,7 @@
 
 #include "instance_cull_prep_shared.h"
 #include "meshlet_cull_shared.h"
-#include "read_ptr_shared.h"
+#include "shader_base.h"
 
 struct InstanceCullPassRoot {
   ReadPtr<InstanceGPUData> instance_datas;

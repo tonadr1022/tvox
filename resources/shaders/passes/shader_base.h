@@ -14,11 +14,6 @@ struct PageRef {
 template <typename T>
 using ReadPtr = const T*;
 
-struct PageRef {
-  uint32 page_idx;
-  uint32 element_offset;
-};
-
 template <typename T>
 using Atomic = T;
 

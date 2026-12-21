@@ -1,7 +1,6 @@
 #pragma once
 
 #include "meshlet_pass_shared.h"
-#include "read_ptr_shared.h"
 
 struct MeshletRange {
   uint32 instance_id;
