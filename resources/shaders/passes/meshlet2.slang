@@ -33,9 +33,9 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
                out vertices MeshletVOut vertices[MESHLET2_MAX_VERTICES],
                out indices uint3 triangles[MESHLET2_MAX_TRIANGLES],
                out primitives MeshletPOut primitives[MESHLET2_MAX_TRIANGLES]) {
-  const MeshletWorkItem meshlet_work_item = g_root.meshlet_work_items[group_idx];
-  const uint32 meshlet_idx_in_instance = meshlet_work_item.meshlet_idx_in_instance;
-  const InstanceGPUData instance = g_root.instances[meshlet_work_item.instance_id];
+  const MeshletDraw meshlet_draw = g_root.meshlet_draws[group_idx];
+  const uint32 meshlet_idx_in_instance = meshlet_draw.meshlet_idx_in_instance;
+  const InstanceGPUData instance = g_root.instances[meshlet_draw.instance_id];
   const Mesh2GPUData mesh = g_root.meshes[instance.mesh_id];
   const MeshletGPUData meshlet = mesh.meshlets[meshlet_idx_in_instance];
   const MaterialGPUData material = g_root.materials[mesh.material_id];

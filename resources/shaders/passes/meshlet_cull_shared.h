@@ -21,7 +21,7 @@ struct MeshletCullPassRoot {
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshletRange> meshlet_ranges;
   ReadPtr<Mesh2GPUData> meshes;
-  MeshletWorkItem* output_work_items;
-  MeshDispatchParams* output_dispatch;
+  MeshletDraw* output_meshlet_draws;
+  MeshDispatchParams* meshlet_draw_dispatch_params;
   uint32* pad;
 };

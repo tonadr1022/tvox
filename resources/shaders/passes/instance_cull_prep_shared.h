@@ -1,6 +1,5 @@
 #pragma once
 
-#include "NoGraphicsAPIUtility/shader_types.h"
 #include "read_ptr_shared.h"
 
 struct ComputeDispatchParams {

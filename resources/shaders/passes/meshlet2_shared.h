@@ -10,7 +10,7 @@
 #define MESHLET2_MAX_VERTICES 64
 #define MESHLET2_MAX_TRIANGLES 126
 
-struct MeshletWorkItem {
+struct MeshletDraw {
   uint32 instance_id;
   uint32 meshlet_idx_in_instance;
 };
@@ -27,7 +27,7 @@ struct Mesh2GPUData {
 struct Meshlet2PassRoot {
   float4x4 view_proj;
   ReadPtr<MaterialGPUData> materials;
-  ReadPtr<MeshletWorkItem> meshlet_work_items;
+  ReadPtr<MeshletDraw> meshlet_draws;
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<Mesh2GPUData> meshes;
 };

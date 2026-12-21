@@ -58,22 +58,20 @@ private:
     Model() = default;
     Model(const Model&) = delete;
     Model& operator=(const Model&) = delete;
-    ~Model();
 
-    gpu::GpuHeap geometry{};
-    size_t mesh_instance_count{};
+    uint32 mesh_instance_count{};
     std::vector<Texture> images;
     ModelGeometryAllocation geometry_alloc;
     MaterialHandle material_alloc;
-    uint32 meshlet_work_item_cnt;
-    uint32 meshlet_range_max_cnt;
+    uint32 meshlet_draw_count;
+    uint32 meshlet_range_max_count;
   };
 
   void upload_static_model(gpu::UploadQueue& uploads, Model& resident, const ImportedModel& model);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const float4x4& view_projection,
                           gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
-                          gpu::GpuCpuRange<MeshletWorkItem> work_items) const;
+                          gpu::GpuCpuRange<MeshletDraw> meshlet_draws) const;
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);

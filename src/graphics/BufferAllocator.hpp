@@ -41,7 +41,7 @@ struct BufferAllocator {
       auto& heap = heaps_[i];
       auto allocation = heap.allocator.allocate<T>(element_count);
       if (allocation.range.size > 0) {
-        result = {allocation, static_cast<uint32_t>(i)};
+        result = {allocation, static_cast<uint32>(i)};
         result.heap_index = i;
         break;
       }
@@ -54,7 +54,7 @@ struct BufferAllocator {
       heaps_.emplace_back(heap, init_heap_allocator(heap));
       auto allocation = heaps_.back().allocator.allocate<T>(element_count);
       FATAL_IF(!allocation.range.gpu, "Failed to allocate from new heap");
-      result = {allocation, static_cast<uint32_t>(heaps_.size() - 1)};
+      result = {allocation, static_cast<uint32>(heaps_.size() - 1)};
     }
 
     return result;

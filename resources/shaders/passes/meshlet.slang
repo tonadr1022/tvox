@@ -99,6 +99,5 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
 float4 fs_main(MeshletVOut input, nointerpolation MeshletPOut primitive_input) : SV_Target0 {
   const MaterialGPUData material = g_root.materials[primitive_input.material_idx];
   float4 base_color = sample_base_color(material.albedo_idx, input.uv);
-  // float3 normal = sample_base_color(material.normal_idx, input.uv).xyz;
   return base_color;
 }

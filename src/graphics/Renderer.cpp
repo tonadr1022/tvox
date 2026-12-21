@@ -263,10 +263,9 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
 
 bool Renderer::render_frame(const CameraInfo& camera) {
   auto& frame = frames_[frame_index_];
-  // Wait before resetting the pool or overwriting scratch data the GPU may still be reading.
   if (frame.completion.value) {
     gpu::wait_timeline(frame.completion);
-    { // read timestamps back
+    {
       auto read_result = frame.timestamps.read_and_clear(device_, frame.pool);
       for (const auto& result : read_result) {
         timestamp_stats_.timers[result.name].push_us(result.duration_us);
@@ -320,10 +319,11 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     using gpu::Access;
     using gpu::Stage;
 
-    const auto meshlet_cull_output = frame_gpu_allocator.allocate<MeshDispatchParams>(1);
-    FATAL_IF(!meshlet_cull_output.range.gpu, "No room for meshlet dispatch arguments");
+    const auto meshlet_draw_dispatch_params = frame_gpu_allocator.allocate<MeshDispatchParams>(1);
+    FATAL_IF(!meshlet_draw_dispatch_params.range.gpu, "No room for meshlet dispatch arguments");
 
-    const auto instance_cull_output = frame_gpu_allocator.allocate<ComputeDispatchParams>(1);
+    const auto meshlet_cull_dispatch_params =
+        frame_gpu_allocator.allocate<ComputeDispatchParams>(1);
 
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "instance_cull_prep");
@@ -331,7 +331,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       const auto root = scratch.allocate_root<InstanceCullPrepPassRoot>();
       FATAL_IF(!root.cpu, "No room for instance cull prep root");
       *root.cpu = InstanceCullPrepPassRoot{
-          .output = instance_cull_output.range.gpu,
+          .output = meshlet_cull_dispatch_params.range.gpu,
       };
       gpu::dispatch(commands, root.gpu, {1, 1, 1});
     }
@@ -340,7 +340,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
                  Access::shader_read | Access::shader_write);
 
     const auto meshlet_range_buf = frame_gpu_allocator.allocate<MeshletRange>(
-        resident_models_.front()->meshlet_range_max_cnt * 10ull);
+        resident_models_.front()->meshlet_range_max_count * 10ull);
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "instance_cull");
       gpu::bind_pso(commands, get_pipeline(Pipeline::InstanceCull));
@@ -350,7 +350,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           .instance_datas = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
           .output_meshlet_ranges = meshlet_range_buf.range.gpu,
-          .output_vis_count = instance_cull_output.range.gpu,
+          .meshlet_cull_dispatch_params = meshlet_cull_dispatch_params.range.gpu,
           .instance_count = static_cast<uint32>(resident_models_.front()->mesh_instance_count),
       };
 
@@ -369,7 +369,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       const auto root = scratch.allocate_root<MeshletCullPrepPassRoot>();
       FATAL_IF(!root.cpu, "No room for meshlet cull prep root");
       *root.cpu = MeshletCullPrepPassRoot{
-          .output_dispatch = meshlet_cull_output.range.gpu,
+          .meshlet_draw_dispatch_params = meshlet_draw_dispatch_params.range.gpu,
       };
       gpu::dispatch(commands, root.gpu, {1, 1, 1});
     }
@@ -377,7 +377,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
                  Access::shader_read | Access::shader_write);
 
-    Allocation<MeshletWorkItem> meshlet_work_items_alloc{};
+    Allocation<MeshletDraw> meshlet_draws_alloc{};
 
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "meshlet_cull");
@@ -385,18 +385,20 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       const auto root = scratch.allocate_root<MeshletCullPassRoot>();
       FATAL_IF(!root.cpu, "No room for meshlet cull root");
       ASSERT(!resident_models_.empty(), "No resident models");
+
       // TODO: none of this bs
-      meshlet_work_items_alloc =
-          frame_gpu_allocator.allocate<MeshletWorkItem>(resident_models_[0]->meshlet_work_item_cnt);
+      meshlet_draws_alloc =
+          frame_gpu_allocator.allocate<MeshletDraw>(resident_models_[0]->meshlet_draw_count);
 
       *root.cpu = MeshletCullPassRoot{
           .instances = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
           .meshlet_ranges = meshlet_range_buf.range.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
-          .output_work_items = meshlet_work_items_alloc.range.gpu,
-          .output_dispatch = meshlet_cull_output.range.gpu,
+          .output_meshlet_draws = meshlet_draws_alloc.range.gpu,
+          .meshlet_draw_dispatch_params = meshlet_draw_dispatch_params.range.gpu,
       };
-      gpu::dispatch_indirect(commands, root.gpu, gpu::gpu_range(instance_cull_output.range));
+      gpu::dispatch_indirect(commands, root.gpu,
+                             gpu::gpu_range(meshlet_cull_dispatch_params.range));
     }
 
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::indirect | Stage::mesh,
@@ -418,8 +420,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
       gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
-      draw_static_models(commands, scratch, math::mul(projection, view), meshlet_cull_output.range,
-                         meshlet_work_items_alloc.range);
+      draw_static_models(commands, scratch, math::mul(projection, view),
+                         meshlet_draw_dispatch_params.range, meshlet_draws_alloc.range);
       gpu::end_render_pass(commands);
     }
 
@@ -448,7 +450,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                                   const float4x4& view_projection,
                                   gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
-                                  gpu::GpuCpuRange<MeshletWorkItem> work_items) const {
+                                  gpu::GpuCpuRange<MeshletDraw> meshlet_draws) const {
   const auto root = scratch.allocate_root<Meshlet2PassRoot>();
   FATAL_IF(!root.cpu, "No room for mesh root");
   FATAL_IF(resident_models_.empty(), "No resident models");
@@ -457,7 +459,7 @@ void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocat
   *root.cpu = Meshlet2PassRoot{
       .view_proj = view_projection,
       .materials = reinterpret_cast<const MaterialGPUData*>(material_mgr_.material_heap_.range.gpu),
-      .meshlet_work_items = work_items.gpu,
+      .meshlet_draws = meshlet_draws.gpu,
       .instances = model.geometry_alloc.instance_datas.range.gpu,
       .meshes = model.geometry_alloc.meshes.range.gpu,
   };
@@ -471,7 +473,7 @@ void Renderer::on_imgui() const {
   size_t meshlet_candidates{};
   for (const auto& model : resident_models_) {
     mesh_instances += model->mesh_instance_count;
-    meshlet_candidates += model->meshlet_work_item_cnt;
+    meshlet_candidates += model->meshlet_draw_count;
   }
   ImGui::Text("%zu mesh instances, %zu meshlet candidates", mesh_instances, meshlet_candidates);
   ImGui::Text("%.1f FPS", ImGui::GetIO().Framerate);

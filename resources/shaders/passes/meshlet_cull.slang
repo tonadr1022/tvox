@@ -28,20 +28,19 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
 
   GroupMemoryBarrierWithGroupSync();
 
-  // with the visible count, allocate slots in global atomic integer
   if (thread_idx == 0) {
     uint n = s_visible_count.load();
     if (n > 0) {
-      s_base = g_root.output_dispatch->group_count_x.add(n);
+      s_base = g_root.meshlet_draw_dispatch_params->group_count_x.add(n);
     }
   }
 
   GroupMemoryBarrierWithGroupSync();
 
   if (visible) {
-    MeshletWorkItem item;
-    item.instance_id = meshlet_range.instance_id;
-    item.meshlet_idx_in_instance = meshlet_range.meshlet_base_id_in_instance + thread_idx;
-    g_root.output_work_items[s_base + output_thread_idx] = item;
+    MeshletDraw draw;
+    draw.instance_id = meshlet_range.instance_id;
+    draw.meshlet_idx_in_instance = meshlet_range.meshlet_base_id_in_instance + thread_idx;
+    g_root.output_meshlet_draws[s_base + output_thread_idx] = draw;
   }
 }

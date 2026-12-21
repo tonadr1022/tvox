@@ -75,7 +75,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
   std::vector<float> scratch;
   auto& vertices = model.vertices;
   auto& indices = model.indices;
-  std::vector<std::vector<uint32_t>> primitive_indices_for_mesh(data->meshes_count);
+  std::vector<std::vector<uint32>> primitive_indices_for_mesh(data->meshes_count);
   for (size_t mesh_i = 0; mesh_i < data->meshes_count; mesh_i++) {
     const auto& mesh = data->meshes[mesh_i];
     for (size_t primitive_i = 0; primitive_i < mesh.primitives_count; primitive_i++) {
@@ -93,8 +93,8 @@ load_static_gltf_model(const std::filesystem::path& path) {
           elements->count > UINT32_MAX - indices.size()) {
         return std::unexpected("Geometry exceeds 32-bit indexing");
       }
-      const auto vertex_offset_idx = static_cast<uint32_t>(vertices.size());
-      const auto vertex_count = static_cast<uint32_t>(positions->count);
+      const auto vertex_offset_idx = static_cast<uint32>(vertices.size());
+      const auto vertex_count = static_cast<uint32>(positions->count);
       vertices.resize(vertices.size() + vertex_count);
       scratch.resize(positions->count * 3);
       if (cgltf_accessor_unpack_floats(positions, scratch.data(), scratch.size()) !=
@@ -118,11 +118,11 @@ load_static_gltf_model(const std::filesystem::path& path) {
           vertices[vertex_offset_idx + i].uv = {scratch[i * 2], scratch[i * 2 + 1]};
         }
       }
-      const auto index_offset_idx = static_cast<uint32_t>(indices.size());
-      const auto index_count = static_cast<uint32_t>(elements->count);
+      const auto index_offset_idx = static_cast<uint32>(indices.size());
+      const auto index_count = static_cast<uint32>(elements->count);
       indices.resize(indices.size() + index_count);
       const auto unpacked = cgltf_accessor_unpack_indices(
-          elements, indices.data() + index_offset_idx, sizeof(uint32_t), index_count);
+          elements, indices.data() + index_offset_idx, sizeof(uint32), index_count);
       if (unpacked != index_count) {
         return std::unexpected("Cannot unpack indices");
       }
@@ -142,9 +142,9 @@ load_static_gltf_model(const std::filesystem::path& path) {
           .vertex_count = vertex_count,
           .index_offset_idx = index_offset_idx,
           .index_count = index_count,
-          .material_idx = static_cast<uint32_t>(primitive.material - data->materials),
+          .material_idx = static_cast<uint32>(primitive.material - data->materials),
       });
-      primitive_indices_for_mesh[mesh_i].push_back(static_cast<uint32_t>(model.meshes.size() - 1));
+      primitive_indices_for_mesh[mesh_i].push_back(static_cast<uint32>(model.meshes.size() - 1));
     }
   }
 
@@ -152,12 +152,12 @@ load_static_gltf_model(const std::filesystem::path& path) {
   constexpr size_t k_max_meshlet_triangles = MESHLET_MAX_TRIANGLES;
   for (Mesh& mesh : model.meshes) {
 
-    mesh.meshlet_base = static_cast<uint32_t>(model.meshlets.size());
+    mesh.meshlet_base = static_cast<uint32>(model.meshlets.size());
 
     const size_t max_meshlet_count = meshopt_buildMeshletsBound(
         mesh.index_count, k_max_meshlet_vertices, k_max_meshlet_triangles);
     std::vector<meshopt_Meshlet> built_meshlets(max_meshlet_count);
-    std::vector<uint32_t> built_vertices(max_meshlet_count * k_max_meshlet_vertices);
+    std::vector<uint32> built_vertices(max_meshlet_count * k_max_meshlet_vertices);
     std::vector<uint8_t> built_triangles(max_meshlet_count * k_max_meshlet_triangles * 3);
     const size_t meshlet_count = meshopt_buildMeshlets(
         built_meshlets.data(), built_vertices.data(), built_triangles.data(),
@@ -171,7 +171,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
     built_vertices.resize(last_meshlet.vertex_offset + last_meshlet.vertex_count);
     built_triangles.resize(last_meshlet.triangle_offset + last_meshlet.triangle_count * 3);
     built_meshlets.resize(meshlet_count);
-    mesh.meshlet_count = static_cast<uint32_t>(meshlet_count);
+    mesh.meshlet_count = static_cast<uint32>(meshlet_count);
 
     for (const meshopt_Meshlet& built_meshlet : built_meshlets) {
       meshopt_optimizeMeshlet(&built_vertices[built_meshlet.vertex_offset],
@@ -183,8 +183,8 @@ load_static_gltf_model(const std::filesystem::path& path) {
           &vertices.front().position.x, vertices.size(), sizeof(Vertex));
 
       model.meshlets.emplace_back(MeshletGPUData{
-          .vertex_offset = static_cast<uint32_t>(model.meshlet_vertices.size()),
-          .triangle_offset = static_cast<uint32_t>(model.meshlet_triangles.size()),
+          .vertex_offset = static_cast<uint32>(model.meshlet_vertices.size()),
+          .triangle_offset = static_cast<uint32>(model.meshlet_triangles.size()),
           .vertex_count = built_meshlet.vertex_count,
           .triangle_count = built_meshlet.triangle_count,
           .center_radius = {bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius},
@@ -216,7 +216,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
 
         if (node.mesh) {
           const auto mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
-          for (const uint32_t primitive_idx : primitive_indices_for_mesh[mesh_idx]) {
+          for (const uint32 primitive_idx : primitive_indices_for_mesh[mesh_idx]) {
             model.mesh_draws.emplace_back(MeshDraw{
                 .mesh_idx = primitive_idx,
                 .transform = world_transform,
@@ -234,7 +234,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
   }
 
   // Only upload base color images referenced by the forward path.
-  std::vector<uint32_t> image_indices(data->images_count, UINT32_MAX);
+  std::vector<uint32> image_indices(data->images_count, UINT32_MAX);
   enum class TextureType { BaseColor, Normal, Count };
   auto add_texture = [&image_indices, &data, &model, &parent_dir](
                          [[maybe_unused]]
@@ -246,7 +246,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
     }
     auto& index = image_indices[texture->image - data->images];
     if (index == UINT32_MAX) {
-      index = static_cast<uint32_t>(model.images.size());
+      index = static_cast<uint32>(model.images.size());
       model.images.emplace_back(ImportedModel::ImageParams{
           .path = parent_dir / std::string(texture->image->uri),
       });
@@ -263,6 +263,10 @@ load_static_gltf_model(const std::filesystem::path& path) {
                                          base_color_result.error()));
     }
     auto normal_result = add_texture(TextureType::Normal, material.normal_texture.texture);
+    if (!normal_result && material.normal_texture.texture) {
+      return std::unexpected(
+          std::format("Cannot load normal texture for material {}: {}", i, normal_result.error()));
+    }
 
     model.materials.push_back({.albedo_idx = base_color_result.value(),
                                .normal_idx = normal_result ? normal_result.value() : 0});
