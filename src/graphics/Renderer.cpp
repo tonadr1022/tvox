@@ -115,7 +115,7 @@ Renderer::Renderer(gpu::Device* device)
     : device_(device), pipelines_(create_graphics_pipelines()),
       latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(device_)}),
       delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())),
-      geometry_manager_(device) {
+      geometry_manager_(device), material_mgr_(device_) {
   for (auto& frame : frames_) {
     frame.pool = gpu::create_command_pool(device_);
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),
@@ -207,7 +207,7 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
     positions_by_model[instance.model_path].push_back(instance.position);
   }
 
-  std::vector<std::unique_ptr<ResidentModel>> models;
+  std::vector<std::unique_ptr<Model>> models;
   models.reserve(positions_by_model.size());
   gpu::UploadQueue upload_queue{device_};
   if (!upload_queue.valid()) {
@@ -228,7 +228,7 @@ std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Ins
         !slots) {
       return std::unexpected{std::format("{}: {}", path.string(), slots.error())};
     }
-    auto& resident = *models.emplace_back(std::make_unique<ResidentModel>());
+    auto& resident = *models.emplace_back(std::make_unique<Model>());
     resident.images.reserve(model->images.size());
     for (const auto& image : model->images) {
       auto texture = image_uploads.upload(
@@ -364,8 +364,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
       gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
-      draw_static_models2(commands, scratch, math::mul(projection, view), meshlet_cull_output.range,
-                          meshlet_work_items_alloc.range);
+      draw_static_models(commands, scratch, math::mul(projection, view), meshlet_cull_output.range,
+                         meshlet_work_items_alloc.range);
       gpu::end_render_pass(commands);
     }
 
@@ -389,6 +389,26 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 
   present(commands, frame);
   return true;
+}
+
+void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                                  const float4x4& view_projection,
+                                  gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
+                                  gpu::GpuCpuRange<MeshletWorkItem> work_items) const {
+  const auto root = scratch.allocate_root<Meshlet2PassRoot>();
+  FATAL_IF(!root.cpu, "No room for mesh root");
+  FATAL_IF(resident_models_.empty(), "No resident models");
+  const auto& model = *resident_models_.front();
+
+  *root.cpu = Meshlet2PassRoot{
+      .view_proj = view_projection,
+      .materials = reinterpret_cast<const MaterialGPUData*>(material_mgr_.material_heap_.range.gpu),
+      .meshlet_work_items = work_items.gpu,
+      .instances = model.geometry_alloc.instance_datas.range.gpu,
+      .meshes = model.geometry_alloc.meshes.range.gpu,
+  };
+
+  gpu::draw_meshlets_indirect(commands, root.gpu, gpu::gpu_range(draw_buf));
 }
 
 void Renderer::on_imgui() const {

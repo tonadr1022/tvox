@@ -36,11 +36,11 @@ std::array<float4, 6> make_frustum_planes(const float4x4& view_projection) {
 
 } // namespace
 
-Renderer::ResidentModel::~ResidentModel() {
+Renderer::Model::~Model() {
   gpu::destroy_gpu_heap(geometry);
 }
 
-void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
+void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
                                    const ImportedModel& model) {
   std::vector<InstanceGPUData> instance_data;
   std::vector<Mesh2GPUData> mesh_data;
@@ -104,10 +104,9 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
     return allocation;
   };
 
-  // TODO: store this
-  auto material_alloc = material_buffer_.allocate(material_data);
+  resident.material_alloc = material_mgr_.allocate(material_data);
 
-  uploads.upload_buffer(gpu::gpu_range(material_alloc.range),
+  uploads.upload_buffer(gpu::gpu_range(resident.material_alloc.range),
                         {material_data.data(), material_data.size() * sizeof(MaterialGPUData)});
 
   uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.vertices.range),
@@ -132,27 +131,6 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, ResidentModel& res
       .meshlet_work_item_cnt = meshlet_work_item_count,
       .meshlet_range_cnt = static_cast<uint32>(meshlet_ranges.size()),
   };
-}
-
-void Renderer::draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                                   const float4x4& view_projection,
-                                   gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
-                                   gpu::GpuCpuRange<MeshletWorkItem> work_items) const {
-  const auto root = scratch.allocate_root<Meshlet2PassRoot>();
-  FATAL_IF(!root.cpu, "No room for mesh root");
-  FATAL_IF(resident_models_.empty(), "No resident models");
-  const auto& model = *resident_models_.front();
-
-  ASSERT(material_buffer_.heaps_[0].heap.range.gpu, "No material allocation");
-  *root.cpu = Meshlet2PassRoot{
-      .view_proj = view_projection,
-      .materials = reinterpret_cast<MaterialGPUData*>(material_buffer_.heaps_[0].heap.range.gpu),
-      .meshlet_work_items = work_items.gpu,
-      .instances = model.geometry_alloc.instance_datas.range.gpu,
-      .meshes = model.geometry_alloc.meshes.range.gpu,
-  };
-
-  gpu::draw_meshlets_indirect(commands, root.gpu, gpu::gpu_range(draw_buf));
 }
 
 } // namespace gfx

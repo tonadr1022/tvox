@@ -19,8 +19,8 @@ struct Allocation : public gpu::HeapAllocation<T> {
   uint32 heap_index{};
 };
 
-struct MultiHeapAllocator {
-  explicit MultiHeapAllocator(gpu::Device* device) : device_(device) {
+struct BufferAllocator {
+  explicit BufferAllocator(gpu::Device* device) : device_(device) {
     FATAL_IF(!device_, "Invalid device");
   }
 
@@ -95,31 +95,5 @@ private:
     return {heap.range, k_max_allocations_per_heap};
   }
 };
-
-// class TransientBufferAllocator {
-//   explicit TransientBufferAllocator(gpu::Device* device) : device_(device) {
-//     FATAL_IF(!device_, "Invalid device");
-//   }
-//
-//   struct Allocation {
-//     uint32_t heap_index{};
-//   };
-//
-//   template <typename T>
-//   gpu::GpuCpuRange<T> allocate(size_t element_count, gpu::MemoryType memory_type) {
-//     gpu::GpuCpuRange<T> result{};
-//     FATAL_IF(memory_type != gpu::MemoryType::gpu_only);
-//     // iterate thru all the heaps and find one with space
-//
-//     return result;
-//   }
-//
-// private:
-//   gpu::Device* device_{};
-//   struct Heap {
-//     gpu::GpuHeap heap{};
-//     gpu::BumpAllocator allocator;
-//   };
-// };
 
 } // namespace gfx

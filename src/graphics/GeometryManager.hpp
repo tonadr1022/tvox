@@ -33,13 +33,13 @@ public:
 
 private:
   gpu::Device* device_{};
-  MultiHeapAllocator vertex_allocator_{device_};
-  MultiHeapAllocator index_allocator_{device_};
-  MultiHeapAllocator mesh_data_allocator_{device_};
-  MultiHeapAllocator meshlet_triangle_allocator_{device_};
-  MultiHeapAllocator meshlet_vertex_allocator_{device_};
-  MultiHeapAllocator meshlet_data_allocator_{device_};
-  MultiHeapAllocator instance_data_allocator_{device_};
+  BufferAllocator vertex_allocator_{device_};
+  BufferAllocator index_allocator_{device_};
+  BufferAllocator mesh_data_allocator_{device_};
+  BufferAllocator meshlet_triangle_allocator_{device_};
+  BufferAllocator meshlet_vertex_allocator_{device_};
+  BufferAllocator meshlet_data_allocator_{device_};
+  BufferAllocator instance_data_allocator_{device_};
 
   static constexpr size_t k_heap_size_bytes = 1024ull * 1024 * 128; // 128 MB
   static constexpr size_t k_max_allocations_per_heap = 1024ull * 100;

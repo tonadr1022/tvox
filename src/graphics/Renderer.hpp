@@ -44,33 +44,34 @@ public:
   void on_imgui() const;
 
 private:
+  using MaterialHandle = gpu::HeapAllocation<MaterialGPUData>;
+
   struct Frame {
     gpu::CommandPool* pool{};
     gpu::GpuHeap scratch{};
     gpu::TimelinePoint completion{};
 
     TimestampManager timestamps;
-    // uint64 timestamps[2]{};
   };
 
-  struct ResidentModel {
-    ResidentModel() = default;
-    ResidentModel(const ResidentModel&) = delete;
-    ResidentModel& operator=(const ResidentModel&) = delete;
-    ~ResidentModel();
+  struct Model {
+    Model() = default;
+    Model(const Model&) = delete;
+    Model& operator=(const Model&) = delete;
+    ~Model();
 
     gpu::GpuHeap geometry{};
     size_t mesh_instance_count{};
     std::vector<Texture> images;
     ModelGeometryAllocation geometry_alloc;
+    MaterialHandle material_alloc;
   };
 
-  void upload_static_model(gpu::UploadQueue& uploads, ResidentModel& resident,
-                           const ImportedModel& model);
-  void draw_static_models2(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                           const float4x4& view_projection,
-                           gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
-                           gpu::GpuCpuRange<MeshletWorkItem> work_items) const;
+  void upload_static_model(gpu::UploadQueue& uploads, Model& resident, const ImportedModel& model);
+  void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                          const float4x4& view_projection,
+                          gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
+                          gpu::GpuCpuRange<MeshletWorkItem> work_items) const;
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
@@ -102,12 +103,13 @@ private:
   TextureStore textures_;
   gpu::DeleteQueue delete_queue_;
   GeometryManager geometry_manager_;
-  std::vector<std::unique_ptr<ResidentModel>> resident_models_;
+  std::vector<std::unique_ptr<Model>> resident_models_;
   struct AllData2 {
     gpu::GpuCpuRange<MeshletRange> meshlet_ranges;
     uint32 meshlet_work_item_cnt{};
     uint32 meshlet_range_cnt{};
   } data_;
+
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture scene_color_;
   Texture scene_depth_;
@@ -116,11 +118,37 @@ private:
   gpu::RenderView* color_{};
   gpu::RenderView* depth_{};
 
-  // TODO: resizeable single heap
-  MultiHeapAllocator material_buffer_{device_};
+  struct MaterialMgr {
+    using MaterialT = MaterialGPUData;
+    explicit MaterialMgr(gpu::Device* device)
+        : material_heap_(gpu::create_gpu_heap(device, k_max_materials * sizeof(MaterialT),
+                                              gpu::MemoryType::gpu_only)),
+          material_allocator_(material_heap_.range, k_max_materials) {
+    }
 
-  MultiHeapAllocator buffer_allocators_[frames_in_flight] = {MultiHeapAllocator{device_},
-                                                             MultiHeapAllocator{device_}};
+    ~MaterialMgr() {
+      gpu::destroy_gpu_heap(material_heap_);
+    }
+
+    MaterialHandle allocate(std::span<const MaterialT> materials) {
+      auto allocation = material_allocator_.allocate<MaterialT>(materials.size());
+      FATAL_IF(!allocation.range.gpu, "Material allocation failed");
+      return allocation;
+    }
+
+    void free(MaterialHandle& allocation) {
+      FATAL_IF(!allocation.range.gpu, "Attempting to free unallocated material allocation");
+      material_allocator_.free(allocation);
+      allocation = {};
+    }
+
+    gpu::GpuHeap material_heap_{};
+    gpu::HeapAllocator material_allocator_;
+    static constexpr uint32 k_max_materials = 1024;
+  } material_mgr_;
+
+  BufferAllocator buffer_allocators_[frames_in_flight] = {BufferAllocator{device_},
+                                                          BufferAllocator{device_}};
 
   TimestampStatCache timestamp_stats_;
   struct Stats {
