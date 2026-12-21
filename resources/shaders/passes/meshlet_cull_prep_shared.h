@@ -1,9 +1,8 @@
 #pragma once
 
-#include "NoGraphicsAPIUtility/shader_types.h"
-#include "read_ptr_shared.h"
+#include "meshlet_cull_shared.h"
 
 struct MeshletCullPrepPassRoot {
-  Atomic<uint32>* group_count;
-  uint2 paddington;
+  MeshDispatchParams* output_dispatch;
+  uint2 pad;
 };

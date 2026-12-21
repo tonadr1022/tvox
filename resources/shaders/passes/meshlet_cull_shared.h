@@ -13,7 +13,9 @@ struct MeshletRange {
 };
 
 struct MeshDispatchParams {
-  uint3 group_count;
+  Atomic<uint32> group_count_x;
+  uint32 group_count_y;
+  uint32 group_count_z;
   uint32 pad;
 };
 
@@ -22,6 +24,6 @@ struct MeshletCullPassRoot {
   ReadPtr<MeshletRange> meshlet_ranges;
   ReadPtr<Mesh2GPUData> meshes;
   MeshletWorkItem* output_work_items;
-  Atomic<uint32>* output_group_count;
+  MeshDispatchParams* output_dispatch;
   uint32* pad;
 };

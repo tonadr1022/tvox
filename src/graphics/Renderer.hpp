@@ -99,7 +99,8 @@ private:
 
   gpu::Device* device_{};
   Pipelines pipelines_{};
-  std::array<Frame, 2> frames_{};
+  static constexpr size_t frames_in_flight = 2;
+  std::array<Frame, frames_in_flight> frames_{};
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
   TextureStore textures_;
@@ -107,9 +108,8 @@ private:
   GeometryManager geometry_manager_;
   std::vector<std::unique_ptr<ResidentModel>> resident_models_;
   struct AllData2 {
-    gpu::GpuCpuRange<MeshletWorkItem> meshlet_work_items;
     gpu::GpuCpuRange<MeshletRange> meshlet_ranges;
-    gpu::GpuCpuRange<MeshletWorkItem> scratch_meshlet_work_items;
+    std::array<gpu::GpuCpuRange<MeshletWorkItem>, frames_in_flight> scratch_meshlet_work_items;
     uint32 meshlet_work_item_cnt{};
     uint32 meshlet_range_cnt{};
   } data_;

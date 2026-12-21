@@ -4,9 +4,9 @@
 GPU_ROOT(MeshletCullPrepPassRoot, g_root)
 
 [shader("compute")]
-[numthreads(32, 1, 1)]
-void cs_main(uint thread_idx: SV_GroupThreadID) {
-  if (thread_idx == 0) {
-    g_root.group_count->store(0);
-  }
+[numthreads(1, 1, 1)]
+void cs_main() {
+  g_root.output_dispatch->group_count_x.store(0);
+  g_root.output_dispatch->group_count_y = 1;
+  g_root.output_dispatch->group_count_z = 1;
 }

@@ -7,7 +7,7 @@ groupshared Atomic<uint> s_visible_count;
 groupshared uint s_base;
 
 [shader("compute")]
-[numthreads(32, 1, 1)]
+[numthreads(MESHLET2_TASK_GROUP_SIZE, 1, 1)]
 void cs_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
   if (thread_idx == 0) {
     s_visible_count.store(0);
@@ -32,7 +32,7 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
   if (thread_idx == 0) {
     uint n = s_visible_count.load();
     if (n > 0) {
-      s_base = g_root.output_group_count->add(n);
+      s_base = g_root.output_dispatch->group_count_x.add(n);
     }
   }
 

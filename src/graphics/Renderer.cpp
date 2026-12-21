@@ -60,7 +60,8 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
     LINFO("Created pipeline {}", name);
   };
 
-  const auto meshlet_cull = shaders.load("meshlet_cull:cs_main", ShaderStage::Compute);
+  const auto meshlet_cull =
+      shaders.load("meshlet_cull:cs_main", ShaderStage::Compute, MESHLET2_TASK_GROUP_SIZE);
   store(Pipeline::MeshletCull, "MeshletCull",
         gpu::create_compute_pso(device_, meshlet_cull.stage()));
 
@@ -121,7 +122,8 @@ Renderer::Renderer(gpu::Device* device)
                                          gpu::MemoryType::cpu_visible);
     frame.gpu_only_scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),
                                                   gpu::MemoryType::gpu_only);
-    FATAL_IF(!frame.pool || !frame.scratch.owner, "Cannot allocate frame resources");
+    FATAL_IF(!frame.pool || !frame.scratch.owner || !frame.gpu_only_scratch.owner,
+             "Cannot allocate frame resources");
   }
 
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
@@ -145,6 +147,7 @@ Renderer::~Renderer() {
   for (auto& frame : frames_) {
     gpu::destroy_command_pool(frame.pool);
     gpu::destroy_gpu_heap(frame.scratch);
+    gpu::destroy_gpu_heap(frame.gpu_only_scratch);
     frame = {};
   }
   pipelines_ = {};
@@ -309,14 +312,15 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     using gpu::Access;
     using gpu::Stage;
 
-    auto meshlet_cull_output = gpu_only_scratch.allocate<MeshDispatchParams>(1);
+    const auto meshlet_cull_output = gpu_only_scratch.allocate<MeshDispatchParams>();
+    FATAL_IF(!meshlet_cull_output.gpu, "No room for meshlet dispatch arguments");
 
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "meshlet_cull_prep");
       gpu::bind_pso(commands, get_pipeline(Pipeline::MeshletCullPrep));
-      const auto root = scratch.allocate<MeshletCullPrepPassRoot>();
+      const auto root = scratch.allocate_root<MeshletCullPrepPassRoot>();
       FATAL_IF(!root.cpu, "No room for meshlet cull prep root");
-      *root.cpu = MeshletCullPrepPassRoot{.group_count = &meshlet_cull_output.gpu->group_count.x};
+      *root.cpu = MeshletCullPrepPassRoot{.output_dispatch = meshlet_cull_output.gpu};
       gpu::dispatch(commands, root.gpu, {1, 1, 1});
     }
 
@@ -326,22 +330,23 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "meshlet_cull");
       gpu::bind_pso(commands, get_pipeline(Pipeline::MeshletCull));
-      const auto root = scratch.allocate<MeshletCullPassRoot>();
+      const auto root = scratch.allocate_root<MeshletCullPassRoot>();
       FATAL_IF(!root.cpu, "No room for meshlet cull root");
       ASSERT(!resident_models_.empty(), "No resident models");
       ASSERT(data_.meshlet_ranges.gpu, "No meshlet ranges");
       *root.cpu = MeshletCullPassRoot{
-          // .view_proj = projection * view,
           .instances = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
           .meshlet_ranges = data_.meshlet_ranges.gpu,
           .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
-          .output_work_items = data_.scratch_meshlet_work_items.gpu,
-          .output_group_count = &meshlet_cull_output.gpu->group_count.x,
+          .output_work_items = data_.scratch_meshlet_work_items[frame_index_].gpu,
+          .output_dispatch = meshlet_cull_output.gpu,
       };
-      gpu::dispatch(commands, root.gpu, {(data_.meshlet_range_cnt + 31) / 32, 1, 1});
+      // Each group consumes one range, with one meshlet per active lane.
+      gpu::dispatch(commands, root.gpu, {data_.meshlet_range_cnt, 1, 1});
     }
 
-    gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::mesh, Access::shader_read);
+    gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::indirect | Stage::mesh,
+                 Access::indirect_read | Access::shader_read);
 
     gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests,
                  Access::shader_read | Access::depth_stencil_write,
