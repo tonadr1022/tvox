@@ -6,7 +6,7 @@
 
 struct InstanceCullPassRoot {
   ReadPtr<InstanceGPUData> instance_datas;
-  ReadPtr<Mesh2GPUData> meshes;
+  ReadPtr<MeshGPUData> meshes;
   MeshletRange* output_meshlet_ranges;
   ComputeDispatchParams* meshlet_cull_dispatch_params;
   uint32 instance_count;

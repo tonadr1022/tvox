@@ -1,6 +1,6 @@
 #pragma once
 
-#include "meshlet2_shared.h"
+#include "meshlet_pass_shared.h"
 #include "read_ptr_shared.h"
 
 struct MeshletRange {
@@ -22,7 +22,7 @@ struct MeshletCullPassRoot {
   float4 frustum_planes[6];
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshletRange> meshlet_ranges;
-  ReadPtr<Mesh2GPUData> meshes;
+  ReadPtr<MeshGPUData> meshes;
   MeshletDraw* output_meshlet_draws;
   MeshDispatchParams* meshlet_draw_dispatch_params;
   uint32* pad;

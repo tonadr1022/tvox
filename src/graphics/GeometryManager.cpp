@@ -10,7 +10,7 @@ GeometryManager::GeometryManager(gpu::Device* device) : device_(device) {
 
 ModelGeometryAllocation GeometryManager::allocate(
     std::span<const Vertex> vertices, std::span<const uint32> indices,
-    std::span<const Mesh2GPUData> meshes, std::span<const MeshletTriangle> meshlet_triangles,
+    std::span<const MeshGPUData> meshes, std::span<const MeshletTriangle> meshlet_triangles,
     std::span<const uint32> meshlet_vertices, std::span<const MeshletGPUData> meshlet_datas,
     std::span<const InstanceGPUData> instance_datas) {
   return ModelGeometryAllocation{

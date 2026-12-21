@@ -23,7 +23,7 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint dispatch_thread_idx: SV_Dis
     const InstanceGPUData instance = g_root.instance_datas[dispatch_thread_idx];
     visible = visible && instance.mesh_id != 0xFFFFFFFF;
     if (visible) {
-      const Mesh2GPUData mesh = g_root.meshes[instance.mesh_id];
+      const MeshGPUData mesh = g_root.meshes[instance.mesh_id];
       meshlet_cull_work_group_item_count =
           (mesh.meshlet_count + MESHLET2_TASK_GROUP_SIZE - 1) / MESHLET2_TASK_GROUP_SIZE;
       meshlet_count = mesh.meshlet_count;

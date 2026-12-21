@@ -3,7 +3,7 @@
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "graphics/BufferAllocator.hpp"
 #include "instance_data_shared.h"
-#include "meshlet2_shared.h"
+#include "meshlet_pass_shared.h"
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
 #include <span>
@@ -13,7 +13,7 @@ namespace gfx {
 struct ModelGeometryAllocation {
   Allocation<Vertex> vertices;
   Allocation<uint32> indices;
-  Allocation<Mesh2GPUData> meshes;
+  Allocation<MeshGPUData> meshes;
   Allocation<uint32> meshlet_vertices;
   Allocation<MeshletTriangle> meshlet_triangles;
   Allocation<MeshletGPUData> meshlets;
@@ -26,7 +26,7 @@ public:
 
   ModelGeometryAllocation
   allocate(std::span<const Vertex> vertices, std::span<const uint32> indices,
-           std::span<const Mesh2GPUData> meshes, std::span<const MeshletTriangle> meshlet_triangles,
+           std::span<const MeshGPUData> meshes, std::span<const MeshletTriangle> meshlet_triangles,
            std::span<const uint32> meshlet_vertices, std::span<const MeshletGPUData> meshlet_datas,
            std::span<const InstanceGPUData> instance_datas);
   void free(ModelGeometryAllocation& allocation);

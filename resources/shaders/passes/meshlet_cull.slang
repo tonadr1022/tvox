@@ -17,7 +17,7 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID) {
 
   const MeshletRange meshlet_range = g_root.meshlet_ranges[group_idx];
   const InstanceGPUData instance = g_root.instances[meshlet_range.instance_id];
-  const Mesh2GPUData mesh = g_root.meshes[instance.mesh_id];
+  const MeshGPUData mesh = g_root.meshes[instance.mesh_id];
   const MeshletGPUData meshlet =
       mesh.meshlets[meshlet_range.meshlet_base_id_in_instance + thread_idx];
 

@@ -5,7 +5,7 @@
 #include "Renderer.hpp"
 #include "core/Assert.hpp"
 #include "instance_data_shared.h"
-#include "meshlet2_shared.h"
+#include "meshlet_pass_shared.h"
 #include "meshlet_shared.h"
 #include <NoGraphicsAPIUtility/math.hpp>
 #include <cstddef>
@@ -16,7 +16,7 @@ namespace gfx {
 void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
                                    const ImportedModel& model) {
   std::vector<InstanceGPUData> instances;
-  std::vector<Mesh2GPUData> meshes;
+  std::vector<MeshGPUData> meshes;
   std::vector<MaterialGPUData> materials;
   uint32 meshlet_range_max_count{};
 
@@ -36,7 +36,7 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
 
   for (size_t i = 0; i < model.meshes.size(); ++i) {
     const auto& mesh = model.meshes.at(i);
-    meshes[i] = Mesh2GPUData{
+    meshes[i] = MeshGPUData{
         .meshlets = resident.geometry_alloc.meshlets.range.gpu + mesh.meshlet_base,
         .meshlet_vertices = resident.geometry_alloc.meshlet_vertices.range.gpu,
         .meshlet_triangles = resident.geometry_alloc.meshlet_triangles.range.gpu,
@@ -80,7 +80,7 @@ void Renderer::upload_static_model(gpu::UploadQueue& uploads, Model& resident,
                         {instances.data(), instances.size() * sizeof(InstanceGPUData)});
   ASSERT(!meshes.empty());
   uploads.upload_buffer(gpu::gpu_range(resident.geometry_alloc.meshes.range),
-                        {meshes.data(), meshes.size() * sizeof(Mesh2GPUData)});
+                        {meshes.data(), meshes.size() * sizeof(MeshGPUData)});
   resident.meshlet_draw_count = meshlet_range_max_count;
   resident.meshlet_range_max_count = meshlet_range_count;
 }

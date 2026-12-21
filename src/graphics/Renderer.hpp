@@ -4,8 +4,8 @@
 #include "TextureHeap.hpp"
 #include "graphics/BufferAllocator.hpp"
 #include "graphics/Timestamps.hpp"
-#include "meshlet2_shared.h"
 #include "meshlet_cull_shared.h"
+#include "meshlet_pass_shared.h"
 #include "scene/Scene.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <array>
@@ -78,7 +78,7 @@ private:
   void present(gpu::CommandBuffer* commands, Frame& frame);
 
   enum class Pipeline : size_t {
-    Forward2,
+    Forward,
     InstanceCull,
     InstanceCullPrep,
     MeshletCull,

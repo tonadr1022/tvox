@@ -16,7 +16,8 @@ struct MeshletDraw {
   uint32 meshlet_idx_in_instance;
 };
 
-struct Mesh2GPUData {
+// TODO: move this out
+struct MeshGPUData {
   ReadPtr<MeshletGPUData> meshlets;
   ReadPtr<uint32> meshlet_vertices;
   ReadPtr<MeshletTriangle> meshlet_triangles;
@@ -30,5 +31,5 @@ struct Meshlet2PassRoot {
   ReadPtr<MaterialGPUData> materials;
   ReadPtr<MeshletDraw> meshlet_draws;
   ReadPtr<InstanceGPUData> instances;
-  ReadPtr<Mesh2GPUData> meshes;
+  ReadPtr<MeshGPUData> meshes;
 };

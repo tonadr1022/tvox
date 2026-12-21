@@ -1,4 +1,4 @@
-#include "meshlet2_shared.h"
+#include "meshlet_pass_shared.h"
 #include "NoGraphicsAPI/shader.slang"
 #include "material.slang"
 
@@ -36,7 +36,7 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
   const MeshletDraw meshlet_draw = g_root.meshlet_draws[group_idx];
   const uint32 meshlet_idx_in_instance = meshlet_draw.meshlet_idx_in_instance;
   const InstanceGPUData instance = g_root.instances[meshlet_draw.instance_id];
-  const Mesh2GPUData mesh = g_root.meshes[instance.mesh_id];
+  const MeshGPUData mesh = g_root.meshes[instance.mesh_id];
   const MeshletGPUData meshlet = mesh.meshlets[meshlet_idx_in_instance];
   const MaterialGPUData material = g_root.materials[mesh.material_id];
 

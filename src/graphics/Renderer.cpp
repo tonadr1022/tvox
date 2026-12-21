@@ -13,9 +13,9 @@
 #include "debug/ImGuiRenderer.hpp"
 #include "instance_cull_prep_shared.h"
 #include "instance_cull_shared.h"
-#include "meshlet2_shared.h"
 #include "meshlet_cull_prep_shared.h"
 #include "meshlet_cull_shared.h"
+#include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
 #include <cstddef>
 #include <expected>
@@ -96,12 +96,12 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
   store(Pipeline::MeshletCullPrep, "MeshletCullPrep",
         gpu::create_compute_pso(device_, meshlet_cull_prep.stage()));
 
-  const auto forward2_mesh =
-      shaders.load("meshlet2:mesh_main", ShaderStage::Mesh, MESHLET2_TASK_GROUP_SIZE);
-  const auto forward2_fragment = shaders.load("meshlet2:fs_main", ShaderStage::Fragment);
-  store(Pipeline::Forward2, "Forward2",
-        gpu::create_mesh_pso(device_, {.mesh = forward2_mesh.stage(),
-                                       .fragment = forward2_fragment.stage(),
+  const auto forward_mesh =
+      shaders.load("meshlet:mesh_main", ShaderStage::Mesh, MESHLET2_TASK_GROUP_SIZE);
+  const auto forward_frag = shaders.load("meshlet:fs_main", ShaderStage::Fragment);
+  store(Pipeline::Forward, "Forward",
+        gpu::create_mesh_pso(device_, {.mesh = forward_mesh.stage(),
+                                       .fragment = forward_frag.stage(),
                                        .color_targets = {{.format = scene_format}},
                                        .depth_format = depth_format}));
 
@@ -430,7 +430,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       gpu::set_depth_stencil(
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
-      gpu::bind_pso(commands, get_pipeline(Pipeline::Forward2));
+      gpu::bind_pso(commands, get_pipeline(Pipeline::Forward));
       draw_static_models(commands, scratch, view_proj, meshlet_draw_dispatch_params.range,
                          meshlet_draws_alloc.range);
       gpu::end_render_pass(commands);
