@@ -1,12 +1,11 @@
 #include "scene/Scene.hpp"
-
-#include <cmath>
+#include "App.hpp"
+#include "Asset.hpp"
+#include "core/Logger.hpp"
+#include "graphics/Renderer.hpp"
+#include "yaml-cpp/yaml.h"
 #include <cstddef>
-#include <cstdint>
 #include <format>
-#include <limits>
-#include <toml++/toml.hpp>
-#include <unordered_set>
 #include <utility>
 
 namespace scene {
@@ -23,91 +22,47 @@ resolve_project_file(const std::filesystem::path& project_root, const std::files
   return project_root / relative_path;
 }
 
-std::expected<float3, std::string> read_position(const toml::node* node) {
-  if (!node) {
-    return float3{0.0f};
-  }
-  const auto* coordinates = node->as_array();
-  if (!coordinates || coordinates->size() != 3) {
-    return std::unexpected{"position must contain three coordinates"};
-  }
-  float3 position{};
-  for (int i = 0; i < 3; ++i) {
-    const auto coordinate = (*coordinates)[static_cast<size_t>(i)].value<double>();
-    if (!coordinate || !std::isfinite(*coordinate) ||
-        std::abs(*coordinate) > std::numeric_limits<float>::max()) {
-      return std::unexpected{"position coordinates must be finite numbers in float range"};
-    }
-    position[i] = static_cast<float>(*coordinate);
-  }
-  return position;
-}
-
-std::expected<Instance, std::string> read_instance(const toml::node& node,
-                                                   const std::filesystem::path& project_root) {
-  const auto* table = node.as_table();
-  if (!table) {
-    return std::unexpected{"expected an instance table"};
-  }
-  for (const auto& [key, value] : *table) {
-    if (key != "id" && key != "model" && key != "position") {
-      return std::unexpected{std::format("unknown instance key '{}'", key.str())};
-    }
-  }
-  const auto id = (*table)["id"].value<std::string>();
-  const auto model = (*table)["model"].value<std::string>();
-  if (!id || id->empty() || !model || model->empty()) {
-    return std::unexpected{"id and model must be nonempty strings"};
-  }
-  auto model_path = resolve_project_file(project_root, *model);
-  if (!model_path) {
-    return std::unexpected{std::move(model_path.error())};
-  }
-  auto position = read_position(table->get("position"));
-  if (!position) {
-    return std::unexpected{std::move(position.error())};
-  }
-  return Instance{.id = *id, .model_path = std::move(*model_path), .position = *position};
-}
-
 } // namespace
 
-std::expected<std::vector<Instance>, std::string>
-load_scene(const std::filesystem::path& project_root, const std::filesystem::path& scene_path) {
-  const auto path = resolve_project_file(project_root, scene_path);
-  if (!path) {
-    return std::unexpected{path.error()};
-  }
-  try {
-    const auto table = toml::parse_file(path->string());
-    if (table["schema_version"].value_exact<int64_t>() != 1) {
-      return std::unexpected{std::format("{}: expected schema_version = 1", path->string())};
-    }
-    const auto* entries = table["instances"].as_array();
-    if (!entries) {
-      return std::unexpected{std::format("{}: expected an instances array", path->string())};
-    }
+SceneManager::~SceneManager() = default;
 
-    std::vector<Instance> instances;
-    std::unordered_set<std::string> ids;
-    instances.reserve(entries->size());
-    for (const auto& node : *entries) {
-      auto instance = read_instance(node, project_root);
-      const auto line = node.source().begin.line;
-      if (!instance) {
-        return std::unexpected{std::format("{}:{}: {}", path->string(), line, instance.error())};
+Scene* SceneManager::load_scene(const std::filesystem::path& scene_path) {
+  ASSERT(!scenes_.contains(scene_path.string()));
+
+  Scene scene{};
+  LINFO("Loading scene from {}", scene_path.string());
+  try {
+    YAML::Node root_node = YAML::LoadFile(scene_path.string());
+    FATAL_IF(root_node["schemaVersion"].as<int>() != 1, "Unsupported scene schema version");
+
+    for (YAML::Node entity_node : root_node["entities"]) {
+      Entity entity{};
+      for (YAML::Node component : entity_node["components"]) {
+        auto type = component["type"].as<std::string>();
+        if (type == "Transform") {
+          // TODO: no allocation
+          auto position = component["position"].as<std::array<float, 3>>();
+          entity.position = float3{position[0], position[1], position[2]};
+        } else if (type == "Model") {
+          auto guid = component["guid"].as<Guid>();
+          entity.model = App::get().assets().get_asset<Model>(AssetReference::from_guid(guid));
+          ASSERT(entity.model);
+        }
       }
-      if (!ids.insert(instance->id).second) {
-        return std::unexpected{
-            std::format("{}:{}: duplicate instance id '{}'", path->string(), line, instance->id)};
-      }
-      instances.push_back(std::move(*instance));
+      scene.entities.push_back(std::move(entity));
     }
-    return instances;
-  } catch (const toml::parse_error& error) {
-    return std::unexpected{std::format("{}:{}:{}: {}", path->string(), error.source().begin.line,
-                                       error.source().begin.column, error.description())};
+  } catch (const YAML::Exception& e) {
+    LERROR("Failed to load scene {}: {}", scene_path.string(), e.what());
+    return nullptr;
   }
+
+  for (const auto& entity : scene.entities) {
+    App::get().renderer().add_model_instance(entity.model, entity.position);
+  }
+
+  LINFO("loaded {} entities for scene {}", scene.entities.size(), scene_path.string());
+  scenes_.emplace(scene_path.string(), std::move(scene));
+  return nullptr;
 }
 
 } // namespace scene

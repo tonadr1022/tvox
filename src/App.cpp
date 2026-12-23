@@ -11,6 +11,7 @@
 #include "core/Logger.hpp"
 
 #include "graphics/Renderer.hpp"
+#include "scene/Scene.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -18,9 +19,16 @@
 #include <numbers>
 #include <optional>
 
+scoped_ptr<App> App::instance;
+
 // TODO: camera position is for sponza. make this config/persist
-App::App([[maybe_unused]] float3 position, std::optional<size_t> max_frames, SDL_Window* window)
-    : window_(window), position_({7.5, 1.5, -.25f}), max_frames_(max_frames) {
+App::App(const InitInfo& info)
+    : window_(info.window), position_({7.5, 1.5, -.25f}), max_frames_(info.max_frames) {
+
+  asset_mgr_ = make_scoped<AssetManager>(
+      AssetManager::InitInfo{.asset_dir = std::filesystem::current_path() / "resources/test"});
+  scene_mgr_ = make_scoped<scene::SceneManager>();
+
   imgui_ui_.init(window_);
   yaw_ = 180.f;
   pitch_ = -0.f;
@@ -36,10 +44,19 @@ App::App([[maybe_unused]] float3 position, std::optional<size_t> max_frames, SDL
   renderer_ = make_scoped<gfx::Renderer>(device_);
 }
 
-App::~App() = default;
+void App::init(const InitInfo& info) {
+  ASSERT(!instance, "App instance already initialized");
+  instance = make_scoped<App>(info);
+}
 
-std::expected<void, std::string> App::load_scene(std::span<const scene::Instance> instances) {
-  return renderer_->load_scene(instances);
+void App::shutdown() {
+  ASSERT(instance, "App instance not initialized");
+  instance.reset();
+}
+
+std::expected<void, std::string> App::load_scene() {
+  scene_mgr_->load_scene("resources/test/scene.yaml");
+  return {};
 }
 
 SDL_AppResult App::process_event(SDL_Event& event) {
@@ -157,7 +174,7 @@ void App::on_imgui() const {
   ImGui::Text("Position: (%.2f, %.2f, %.2f)", position_.x, position_.y, position_.z);
 }
 
-void App::shutdown() {
+void App::shutdown_impl() {
   LINFO("Presented {} frames", rendered_frames_);
   renderer_.reset();
 

@@ -1,0 +1,16 @@
+schemaVersion: 1
+entities:
+  - components:
+      - type: "Transform"
+        position: [0.0, 0.0, 0.0]
+        rotation: [0.0, 0.0, 0.0]
+        scale: 1.0
+      - type: "Model"
+        guid: 1
+  - components:
+      - type: "Transform"
+        position: [0.0, 0.0, -10.0]
+        rotation: [0.0, 0.0, 0.0]
+        scale: 1.0
+      - type: "Model"
+        guid: 2

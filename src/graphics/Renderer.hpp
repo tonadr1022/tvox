@@ -1,5 +1,6 @@
 #pragma once
-#include "GeometryManager.hpp"
+// TODO: remove this include. clean up all these includes
+#include "ModelLoad.hpp"
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "TextureHeap.hpp"
 #include "graphics/BufferAllocator.hpp"
@@ -19,7 +20,6 @@
 struct ImTextureData;
 
 namespace gfx {
-struct ImportedModel;
 
 class Renderer {
 public:
@@ -37,8 +37,9 @@ public:
     float3 forward;
   };
 
-  [[nodiscard]]
-  std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);
+  ref_ptr<Model> upload_model(const ::gfx::ModelUploadData& model);
+  void add_model_instance(const ref_ptr<Model>& model, float3 position);
+
   // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
   void on_imgui() const;
@@ -54,20 +55,28 @@ private:
     TimestampManager timestamps;
   };
 
-  struct Model {
-    Model() = default;
-    Model(const Model&) = delete;
-    Model& operator=(const Model&) = delete;
+  struct ModelGPUResources {
+    ModelGPUResources() = default;
+    ModelGPUResources(const ModelGPUResources&) = delete;
+    ModelGPUResources& operator=(const ModelGPUResources&) = delete;
 
     uint32 mesh_instance_count{};
     std::vector<Texture> images;
-    ModelGeometryAllocation geometry_alloc;
+
+    Allocation<Vertex> vertices;
+    Allocation<uint32> indices;
+    Allocation<MeshGPUData> meshes;
+    Allocation<uint32> meshlet_vertices;
+    Allocation<MeshletTriangle> meshlet_triangles;
+    Allocation<MeshletGPUData> meshlets;
+
+    std::vector<MeshGPUData> meshes_cpu;
+
     MaterialHandle material_alloc;
     uint32 meshlet_draw_count;
     uint32 meshlet_range_max_count;
   };
 
-  void upload_static_model(gpu::UploadQueue& uploads, Model& resident, const ImportedModel& model);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const float4x4& view_projection,
                           gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
@@ -94,6 +103,8 @@ private:
       std::array<std::unique_ptr<gpu::PSO, DestroyPipeline>, static_cast<size_t>(Pipeline::Count)>;
 
   Pipelines create_graphics_pipelines();
+  void rebuild_and_upload_instance_datas_if_dirty();
+  void rebuild_mesh_gpu_datas_if_dirty();
 
   gpu::Device* device_{};
   Pipelines pipelines_{};
@@ -103,8 +114,39 @@ private:
   gpu::TimelinePoint latest_timeline_pt_{};
   TextureStore textures_;
   gpu::DeleteQueue delete_queue_;
-  GeometryManager geometry_manager_;
-  std::vector<std::unique_ptr<Model>> resident_models_;
+
+  // TODO: just merge all these into 1? it's all the same lowkey. just need alignment
+  BufferAllocator vertex_allocator_{device_};
+  BufferAllocator index_allocator_{device_};
+  BufferAllocator mesh_data_allocator_{device_};
+  BufferAllocator meshlet_triangle_allocator_{device_};
+  BufferAllocator meshlet_vertex_allocator_{device_};
+  BufferAllocator meshlet_data_allocator_{device_};
+  BufferAllocator instance_data_allocator_{device_};
+
+  struct Geometry {
+    uint32 total_meshlet_ranges{};
+    uint32 total_meshlet_draws{};
+    uint32 total_meshes{};
+  } geo_{};
+
+  gpu::GpuHeap instance_gpu_data_heap_{};
+  std::vector<InstanceGPUData> instance_datas_;
+  bool instance_datas_dirty_{};
+
+  gpu::GpuHeap mesh_gpu_data_heap_{};
+  std::vector<MeshGPUData> mesh_gpu_datas_;
+  bool mesh_datas_dirty_{};
+
+  std::vector<std::unique_ptr<ModelGPUResources>> resident_models_;
+
+  struct StaticRenderEntity {
+    // TODO: instance transform allocation handle
+    std::vector<InstanceGPUData> instance_datas;
+    float3 position;
+  };
+
+  std::vector<StaticRenderEntity> static_render_entities_;
 
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture scene_color_;
@@ -130,6 +172,13 @@ private:
       auto allocation = material_allocator_.allocate<MaterialT>(materials.size());
       FATAL_IF(!allocation.range.gpu, "Material allocation failed");
       return allocation;
+    }
+
+    uint32 get_base_idx(MaterialHandle handle) const {
+      FATAL_IF(!handle.range.gpu, "Invalid material allocation handle");
+      return static_cast<uint32>(reinterpret_cast<uintptr_t>(handle.range.gpu) -
+                                 reinterpret_cast<uintptr_t>(material_heap_.range.gpu)) /
+             sizeof(MaterialT);
     }
 
     void free(MaterialHandle& allocation) {

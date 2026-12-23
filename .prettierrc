@@ -1,0 +1,10 @@
+{
+  "overrides": [
+    {
+      "files": "*.meta",
+      "options": {
+        "parser": "yaml"
+      }
+    }
+  ]
+}

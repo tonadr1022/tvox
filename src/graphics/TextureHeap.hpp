@@ -59,7 +59,7 @@ public:
   void shutdown() noexcept;
 
   // Reserve free slots at a frame boundary. last_frame covers all submissions using the heap.
-  std::expected<void, std::string> reserve_sampled_slots(uint32 additional, uint64 last_frame);
+  void reserve_sampled_slots(uint32 additional, uint64 last_frame);
   std::expected<Texture, std::string> create(const gpu::TextureDesc& desc);
   void bind_sampled_heap(gpu::CommandBuffer* commands) const;
   // Transfers ownership of the optional view as well as the texture.
@@ -111,7 +111,7 @@ public:
 
 private:
   friend class TextureStore;
-  bool initialize(const Texture& texture) noexcept;
+  void initialize(const Texture& texture) noexcept;
 
   TextureStore& store_;
   gpu::UploadQueue& uploads_;

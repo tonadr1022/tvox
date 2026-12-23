@@ -13,6 +13,7 @@
 #include "debug/ImGuiRenderer.hpp"
 #include "instance_cull_prep_shared.h"
 #include "instance_cull_shared.h"
+#include "instance_data_shared.h"
 #include "meshlet_cull_prep_shared.h"
 #include "meshlet_cull_shared.h"
 #include "meshlet_pass_shared.h"
@@ -21,7 +22,6 @@
 #include <expected>
 #include <format>
 #include <imgui.h>
-#include <map>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -120,11 +120,67 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
   return pipelines;
 }
 
+void Renderer::rebuild_and_upload_instance_datas_if_dirty() {
+  if (instance_datas_dirty_) {
+    instance_datas_dirty_ = false;
+
+    instance_datas_.clear();
+    for (const auto& entity : static_render_entities_) {
+      instance_datas_.insert(instance_datas_.end(), entity.instance_datas.begin(),
+                             entity.instance_datas.end());
+    }
+
+    auto old_heap = instance_gpu_data_heap_;
+    instance_gpu_data_heap_ = gpu::create_gpu_heap(
+        device_, instance_datas_.size() * sizeof(InstanceGPUData), gpu::MemoryType::gpu_only);
+    FATAL_IF(!instance_gpu_data_heap_.owner, "Cannot allocate instance GPU data heap");
+
+    gpu::UploadQueue upload_queue{device_};
+    upload_queue.upload_buffer(
+        gpu::gpu_range(instance_gpu_data_heap_),
+        gpu::ByteSpan{instance_datas_.data(), instance_datas_.size() * sizeof(InstanceGPUData)});
+
+    if (old_heap.owner) {
+      delete_queue_.defer(latest_timeline_pt_.value,
+                          [old_heap]() noexcept { gpu::destroy_gpu_heap(old_heap); });
+    }
+    upload_queue.wait();
+  }
+}
+
+void Renderer::rebuild_mesh_gpu_datas_if_dirty() {
+  if (mesh_datas_dirty_) {
+    mesh_datas_dirty_ = false;
+
+    mesh_gpu_datas_.clear();
+    for (const auto& model : resident_models_) {
+      mesh_gpu_datas_.insert(mesh_gpu_datas_.end(), model->meshes_cpu.begin(),
+                             model->meshes_cpu.end());
+    }
+
+    auto old_heap = mesh_gpu_data_heap_;
+    mesh_gpu_data_heap_ = gpu::create_gpu_heap(device_, geo_.total_meshes * sizeof(MeshGPUData),
+                                               gpu::MemoryType::gpu_only);
+    FATAL_IF(!mesh_gpu_data_heap_.owner, "Cannot allocate mesh GPU data heap");
+
+    gpu::UploadQueue upload_queue{device_};
+    upload_queue.upload_buffer(
+        gpu::gpu_range(mesh_gpu_data_heap_),
+        gpu::ByteSpan{mesh_gpu_datas_.data(), geo_.total_meshes * sizeof(MeshGPUData)});
+
+    if (old_heap.owner) {
+      delete_queue_.defer(latest_timeline_pt_.value,
+                          [old_heap]() noexcept { gpu::destroy_gpu_heap(old_heap); });
+    }
+    upload_queue.wait();
+  }
+}
+
 Renderer::Renderer(gpu::Device* device)
     : device_(device), pipelines_(create_graphics_pipelines()),
       latest_timeline_pt_({.semaphore = gpu::create_timeline_semaphore(device_)}),
       delete_queue_(latest_timeline_pt_.semaphore, 2 * static_cast<uint32>(frames_.size())),
-      geometry_manager_(device), material_mgr_(device_) {
+      material_mgr_(device_) {
   FATAL_IF(gpu::get_device_caps(device_).timestamp_period_ns == 0,
            "NoGraphicsAPI device does not support timestamps, cannot measure GPU frame time");
 
@@ -213,53 +269,130 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
   return {};
 }
 
-std::expected<void, std::string> Renderer::load_scene(std::span<const scene::Instance> instances) {
-  std::map<std::filesystem::path, std::vector<float3>> positions_by_model;
-  for (const auto& instance : instances) {
-    positions_by_model[instance.model_path].push_back(instance.position);
-  }
-
-  std::vector<std::unique_ptr<Model>> models;
-  models.reserve(positions_by_model.size());
+ref_ptr<Model> Renderer::upload_model(const ModelUploadData& model) {
   gpu::UploadQueue upload_queue{device_};
   if (!upload_queue.valid()) {
-    return std::unexpected{"Cannot create upload queue"};
+    throw std::runtime_error("Cannot create upload queue");
   }
   TextureUploadBatch image_uploads{textures_, upload_queue};
+  textures_.reserve_sampled_slots(static_cast<uint32>(model.images.size()),
+                                  latest_timeline_pt_.value);
 
-  for (const auto& [path, positions] : positions_by_model) {
-    const auto model = load_static_gltf_model(path);
-    if (!model) {
-      return std::unexpected{model.error()};
-    }
-    if (!std::in_range<uint32>(model->images.size())) {
-      return std::unexpected{std::format("{}: too many sampled images", path.string())};
-    }
-    if (auto slots = textures_.reserve_sampled_slots(static_cast<uint32>(model->images.size()),
-                                                     latest_timeline_pt_.value);
-        !slots) {
-      return std::unexpected{std::format("{}: {}", path.string(), slots.error())};
-    }
-    auto& resident = *models.emplace_back(std::make_unique<Model>());
-    resident.images.reserve(model->images.size());
-    for (const auto& image : model->images) {
-      auto texture = image_uploads.upload(
-          image.path, {.format = gpu::Format::rgba8_unorm, .mipmaps = MipGeneration::FullChain});
-      if (!texture) {
-        return std::unexpected{std::format("{}: {}", image.path.string(), texture.error())};
-      }
-      resident.images.push_back(std::move(*texture));
-    }
-    upload_static_model(upload_queue, resident, *model);
+  auto& model_gpu = *resident_models_.emplace_back(std::make_unique<ModelGPUResources>());
+
+  for (const auto& image : model.images) {
+    auto texture = image_uploads.upload(
+        image.path, {.format = gpu::Format::rgba8_unorm, .mipmaps = MipGeneration::FullChain});
+    FATAL_IF(!texture, "{}: {}", image.path.string(), texture.error());
+    model_gpu.images.push_back(std::move(*texture));
   }
 
+  ref_ptr<Model> result = make_ref<Model>();
+  {
+
+    std::vector<MeshGPUData> meshes;
+    std::vector<MaterialGPUData> materials;
+    uint32 meshlet_draw_count{};
+
+    materials.reserve(model.materials.size());
+    for (const auto& material : model.materials) {
+      materials.push_back({
+          .albedo_idx = model_gpu.images.at(material.albedo_idx).sampled_index().value(),
+          .normal_idx = model_gpu.images.at(material.normal_idx).sampled_index().value(),
+      });
+    }
+
+    meshes.resize(model.meshes.size());
+    model_gpu.vertices = vertex_allocator_.allocate(model.vertices);
+    model_gpu.indices = index_allocator_.allocate(model.indices);
+    model_gpu.meshes = mesh_data_allocator_.allocate(meshes);
+    model_gpu.meshlet_vertices = meshlet_vertex_allocator_.allocate(model.meshlet_vertices);
+    model_gpu.meshlet_triangles = meshlet_triangle_allocator_.allocate(model.meshlet_triangles);
+    model_gpu.meshlets = meshlet_data_allocator_.allocate(model.meshlets);
+    model_gpu.material_alloc = material_mgr_.allocate(materials);
+    const auto material_base_idx = material_mgr_.get_base_idx(model_gpu.material_alloc);
+
+    for (size_t i = 0; i < model.meshes.size(); ++i) {
+      const auto& mesh = model.meshes.at(i);
+      meshes[i] = MeshGPUData{
+          .meshlets = model_gpu.meshlets.range.gpu + mesh.meshlet_base,
+          .meshlet_vertices = model_gpu.meshlet_vertices.range.gpu,
+          .meshlet_triangles = model_gpu.meshlet_triangles.range.gpu,
+          .vertices = model_gpu.vertices.range.gpu,
+          .material_id = material_base_idx + mesh.material_idx,
+          .meshlet_count = mesh.meshlet_count,
+      };
+    }
+
+    uint32 meshlet_range_count{};
+    for (uint32 instance_idx = 0; instance_idx < model.mesh_draws.size(); ++instance_idx) {
+      const auto& item = model.mesh_draws.at(instance_idx);
+      const auto& mesh = model.meshes.at(item.mesh_idx);
+      meshlet_range_count +=
+          (mesh.meshlet_count + (MESHLET2_TASK_GROUP_SIZE - 1)) / MESHLET2_TASK_GROUP_SIZE;
+      meshlet_draw_count += mesh.meshlet_count;
+    }
+
+    model_gpu.mesh_instance_count = model.mesh_draws.size();
+
+    upload_queue.upload_buffer(gpu::gpu_range(model_gpu.material_alloc.range),
+                               {materials.data(), materials.size() * sizeof(MaterialGPUData)});
+
+    upload_queue.upload_buffer(gpu::gpu_range(model_gpu.vertices.range),
+                               {model.vertices.data(), model.vertices.size() * sizeof(Vertex)});
+    upload_queue.upload_buffer(gpu::gpu_range(model_gpu.indices.range),
+                               {model.indices.data(), model.indices.size() * sizeof(uint32)});
+    upload_queue.upload_buffer(
+        gpu::gpu_range(model_gpu.meshlet_vertices.range),
+        {model.meshlet_vertices.data(), model.meshlet_vertices.size() * sizeof(uint32)});
+    upload_queue.upload_buffer(
+        gpu::gpu_range(model_gpu.meshlet_triangles.range),
+        {model.meshlet_triangles.data(), model.meshlet_triangles.size() * sizeof(MeshletTriangle)});
+    upload_queue.upload_buffer(
+        gpu::gpu_range(model_gpu.meshlets.range),
+        {model.meshlets.data(), model.meshlets.size() * sizeof(MeshletGPUData)});
+    ASSERT(!meshes.empty());
+    upload_queue.upload_buffer(gpu::gpu_range(model_gpu.meshes.range),
+                               {meshes.data(), meshes.size() * sizeof(MeshGPUData)});
+    model_gpu.meshlet_draw_count = meshlet_draw_count;
+    model_gpu.meshlet_range_max_count = meshlet_range_count;
+
+    model_gpu.meshes_cpu = std::move(meshes);
+  }
+
+  // TODO: std move
+  result->mesh_draws = model.mesh_draws;
+  result->gpu_model_handle = static_cast<uint32>(resident_models_.size() - 1);
+
+  // TODO: async this
   image_uploads.wait();
-  if (!resident_models_.empty()) {
-    gpu::wait_idle(device_);
+
+  geo_.total_meshlet_ranges += model_gpu.meshlet_range_max_count;
+  geo_.total_meshlet_draws += model_gpu.meshlet_draw_count;
+  geo_.total_meshes += static_cast<uint32>(model_gpu.meshes_cpu.size());
+  mesh_datas_dirty_ = true;
+  return result;
+}
+
+void Renderer::add_model_instance(const ref_ptr<Model>& model, float3 position) {
+  ASSERT(model->gpu_model_handle < resident_models_.size());
+  const auto& gpu_model = resident_models_[model->gpu_model_handle];
+
+  std::vector<InstanceGPUData> instance_datas;
+  instance_datas.reserve(model->mesh_draws.size());
+  for (const auto& draw : model->mesh_draws) {
+    const float4x4 model_transform_4x4 = math::translation(position);
+    const float3x4 model_transform{model_transform_4x4.rows[0], model_transform_4x4.rows[1],
+                                   model_transform_4x4.rows[2]};
+    instance_datas.push_back(InstanceGPUData{
+        .transform = model_transform * draw.transform,
+        .mesh_id = draw.mesh_idx,
+    });
   }
-  resident_models_ = std::move(models);
-  LINFO("Scene loaded (instances={}, unique models={})", instances.size(), resident_models_.size());
-  return {};
+
+  static_render_entities_.emplace_back(
+      StaticRenderEntity{.instance_datas = std::move(instance_datas), .position = position});
+  instance_datas_dirty_ = true;
 }
 
 bool Renderer::render_frame(const CameraInfo& camera) {
@@ -282,6 +415,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 
   auto& frame_gpu_allocator = buffer_allocators_[frame_index_];
   frame_gpu_allocator.clear();
+
+  rebuild_and_upload_instance_datas_if_dirty();
+  rebuild_mesh_gpu_datas_if_dirty();
 
   auto* commands = gpu::begin_commands(frame.pool);
   const auto drawable = gpu::acquire(commands);
@@ -341,24 +477,24 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
                  Access::shader_read | Access::shader_write);
 
-    const auto meshlet_range_buf = frame_gpu_allocator.allocate<MeshletRange>(
-        resident_models_.front()->meshlet_range_max_count * 10ull);
+    const auto meshlet_range_buf =
+        frame_gpu_allocator.allocate<MeshletRange>(geo_.total_meshlet_ranges);
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "instance_cull");
       gpu::bind_pso(commands, get_pipeline(Pipeline::InstanceCull));
       const auto root = scratch.allocate_root<InstanceCullPassRoot>();
       FATAL_IF(!root.cpu, "No room for instance cull root");
       *root.cpu = InstanceCullPassRoot{
-          .instance_datas = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
-          .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
+          .instance_datas =
+              reinterpret_cast<const InstanceGPUData*>(instance_gpu_data_heap_.range.gpu),
+          .meshes = reinterpret_cast<const MeshGPUData*>(mesh_gpu_data_heap_.range.gpu),
           .output_meshlet_ranges = meshlet_range_buf.range.gpu,
           .meshlet_cull_dispatch_params = meshlet_cull_dispatch_params.range.gpu,
-          .instance_count = resident_models_.front()->mesh_instance_count,
+          .instance_count = static_cast<uint32>(instance_datas_.size()),
       };
 
       uint32 group_count_x =
-          (resident_models_.front()->mesh_instance_count + MESHLET2_TASK_GROUP_SIZE - 1) /
-          MESHLET2_TASK_GROUP_SIZE;
+          (instance_datas_.size() + MESHLET2_TASK_GROUP_SIZE - 1) / MESHLET2_TASK_GROUP_SIZE;
       gpu::dispatch(commands, root.gpu, {group_count_x, 1, 1});
     }
 
@@ -388,15 +524,13 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       FATAL_IF(!root.cpu, "No room for meshlet cull root");
       ASSERT(!resident_models_.empty(), "No resident models");
 
-      // TODO: none of this bs
-      meshlet_draws_alloc =
-          frame_gpu_allocator.allocate<MeshletDraw>(resident_models_[0]->meshlet_draw_count);
+      meshlet_draws_alloc = frame_gpu_allocator.allocate<MeshletDraw>(geo_.total_meshlet_draws);
 
       *root.cpu = MeshletCullPassRoot{
           .view_proj = view_proj,
-          .instances = resident_models_.front()->geometry_alloc.instance_datas.range.gpu,
+          .instances = reinterpret_cast<const InstanceGPUData*>(instance_gpu_data_heap_.range.gpu),
           .meshlet_ranges = meshlet_range_buf.range.gpu,
-          .meshes = resident_models_.front()->geometry_alloc.meshes.range.gpu,
+          .meshes = reinterpret_cast<const MeshGPUData*>(mesh_gpu_data_heap_.range.gpu),
           .output_meshlet_draws = meshlet_draws_alloc.range.gpu,
           .meshlet_draw_dispatch_params = meshlet_draw_dispatch_params.range.gpu,
       };
@@ -462,14 +596,13 @@ void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocat
   const auto root = scratch.allocate_root<Meshlet2PassRoot>();
   FATAL_IF(!root.cpu, "No room for mesh root");
   FATAL_IF(resident_models_.empty(), "No resident models");
-  const auto& model = *resident_models_.front();
 
   *root.cpu = Meshlet2PassRoot{
       .view_proj = view_projection,
       .materials = reinterpret_cast<const MaterialGPUData*>(material_mgr_.material_heap_.range.gpu),
       .meshlet_draws = meshlet_draws.gpu,
-      .instances = model.geometry_alloc.instance_datas.range.gpu,
-      .meshes = model.geometry_alloc.meshes.range.gpu,
+      .instances = reinterpret_cast<const InstanceGPUData*>(instance_gpu_data_heap_.range.gpu),
+      .meshes = reinterpret_cast<const MeshGPUData*>(mesh_gpu_data_heap_.range.gpu),
   };
 
   gpu::draw_meshlets_indirect(commands, root.gpu, gpu::gpu_range(draw_buf));

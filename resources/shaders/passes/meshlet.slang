@@ -1,5 +1,5 @@
 #include "meshlet_pass_shared.h"
-#include <NoGraphicsAPI/shader.slang>
+#include "NoGraphicsAPI/shader.slang"
 #include "material.slang"
 
 GPU_ROOT(Meshlet2PassRoot, g_root)

@@ -123,9 +123,7 @@ std::expected<void, std::string> TextureStore::init(gpu::Device* device,
   device_ = device;
   frame_timeline_ = frame_timeline;
   delete_queue_ = delete_queue;
-  if (auto result = reserve_sampled_slots(initial_sampled_capacity, 0); !result) {
-    return result;
-  }
+  reserve_sampled_slots(initial_sampled_capacity, 0);
 
   const gpu::TextureDesc desc{.usage = upload_usage};
   auto image = place(desc);
@@ -134,9 +132,7 @@ std::expected<void, std::string> TextureStore::init(gpu::Device* device,
   }
   gpu::UploadQueue uploads(device, gpu::UploadQueue::alignment, 0, 1);
   TextureUploadBatch batch(*this, uploads);
-  if (!batch.initialize(*image)) {
-    return std::unexpected("Cannot initialize the fallback texture");
-  }
+  batch.initialize(*image);
   constexpr std::array<byte, 4> pixel{0, 0, 0, 255};
   gpu::upload_texture(uploads, image->native(), desc, {pixel.data(), pixel.size()});
   batch.wait();
@@ -154,29 +150,24 @@ void TextureStore::shutdown() noexcept {
   frame_timeline_ = nullptr;
 }
 
-std::expected<void, std::string> TextureStore::reserve_sampled_slots(uint32 additional,
-                                                                     uint64 last_frame) {
+void TextureStore::reserve_sampled_slots(uint32 additional, uint64 last_frame) {
   ASSERT(delete_queue_);
   delete_queue_->tick();
   if (free_slots_.size() >= additional) {
-    return {};
+    return;
   }
   if (last_frame) {
     gpu::wait_timeline({.semaphore = frame_timeline_, .value = last_frame});
     delete_queue_->tick();
     if (free_slots_.size() >= additional) {
-      return {};
+      return;
     }
   }
   const auto old_capacity = static_cast<uint32>(occupied_.size());
-  const uint64 required = uint64{old_capacity} + additional - free_slots_.size();
-  constexpr uint64 limit = std::numeric_limits<uint32>::max();
-  if (required > limit) {
-    return std::unexpected("Sampled texture descriptor count exceeds 32 bits");
-  }
+  const uint32 required = uint64{old_capacity} + additional - free_slots_.size();
   const auto minimum = static_cast<uint32>(required);
-  auto capacity =
-      static_cast<uint32>(std::max(required, std::min(2 * uint64{old_capacity}, limit)));
+  auto capacity = static_cast<uint32>(
+      std::max(required, std::min<uint32>(2ul * old_capacity, std::numeric_limits<uint32>::max())));
   occupied_.reserve(capacity);
   free_slots_.reserve(capacity);
   auto* heap = gpu::create_texture_descriptor_heap(device_, capacity);
@@ -184,9 +175,7 @@ std::expected<void, std::string> TextureStore::reserve_sampled_slots(uint32 addi
     capacity = minimum;
     heap = gpu::create_texture_descriptor_heap(device_, capacity);
   }
-  if (!heap) {
-    return std::unexpected(std::format("Cannot allocate {} sampled texture descriptors", capacity));
-  }
+  FATAL_IF(!heap, "Cannot allocate {} sampled texture descriptors", capacity);
   for (uint32 index = 0; index < old_capacity; ++index) {
     if (occupied_[index]) {
       gpu::copy_texture_descriptors(descriptors_, index, heap, index, 1);
@@ -197,7 +186,6 @@ std::expected<void, std::string> TextureStore::reserve_sampled_slots(uint32 addi
   for (auto index = capacity; index > old_capacity; --index) {
     free_slots_.push_back(index - 1);
   }
-  return {};
 }
 
 std::expected<Texture, std::string> TextureStore::place(const gpu::TextureDesc& desc) {
@@ -282,10 +270,9 @@ void TextureStore::release(Texture::Page* page, gpu::PlacedTexture placement,
 
 TextureUploadBatch::TextureUploadBatch(TextureStore& store, gpu::UploadQueue& uploads)
     : store_(store), uploads_(uploads) {
-  if (uploads.valid()) {
-    pool_ = gpu::create_command_pool(store_.device_);
-    completion_.semaphore = gpu::create_timeline_semaphore(store_.device_);
-  }
+  FATAL_IF(!uploads_.valid(), "uploads not valid");
+  pool_ = gpu::create_command_pool(store_.device_);
+  completion_.semaphore = gpu::create_timeline_semaphore(store_.device_);
 }
 
 TextureUploadBatch::~TextureUploadBatch() {
@@ -294,16 +281,14 @@ TextureUploadBatch::~TextureUploadBatch() {
   gpu::destroy_timeline_semaphore(completion_.semaphore);
 }
 
-bool TextureUploadBatch::initialize(const Texture& texture) noexcept {
-  auto* commands = pool_ && completion_.semaphore ? gpu::begin_commands(pool_) : nullptr;
-  if (!commands) {
-    return false;
-  }
+void TextureUploadBatch::initialize(const Texture& texture) noexcept {
+  ASSERT(pool_);
+  ASSERT(completion_.semaphore);
+  auto* commands = gpu::begin_commands(pool_);
   gpu::initialize_texture(commands, texture.native());
   gpu::end_commands(commands);
   ++completion_.value;
   gpu::submit(store_.device_, {.commands = {commands}, .completion = completion_});
-  return true;
 }
 
 void TextureUploadBatch::wait() noexcept {
@@ -369,9 +354,7 @@ std::expected<Texture, std::string> TextureUploadBatch::upload(ImageView image,
   if (!texture) {
     return texture;
   }
-  if (!initialize(*texture)) {
-    return std::unexpected("Cannot record texture initialization");
-  }
+  initialize(*texture);
   for (uint32 mip = 0; mip < desc.mip_levels; ++mip) {
     gpu::upload_texture(uploads_, texture->native(), desc, levels[mip], {.mip_level = mip});
   }

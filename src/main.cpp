@@ -13,9 +13,6 @@ namespace {
 
 SDL_Window* g_window;
 
-std::expected<std::vector<scene::Instance>, std::string> g_scene;
-std::optional<App> g_app;
-
 } // namespace
 
 SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** argv) {
@@ -48,15 +45,10 @@ SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** arg
     return SDL_APP_FAILURE;
   }
 
-  g_scene = load_scene_for_launch(*options);
-  if (!g_scene) {
-    std::cerr << g_scene.error() << '\n';
-    return SDL_APP_FAILURE;
-  }
-
   const auto camera_position = options->model_path.empty() ? float3{0, 0.6f, 4} : float3{0, 2, 0};
-  g_app.emplace(camera_position, options->frame_limit, g_window);
-  if (const auto result = g_app->load_scene(*g_scene); !result) {
+  App::init(App::InitInfo{
+      .position = camera_position, .max_frames = options->frame_limit, .window = g_window});
+  if (const auto result = App::get().load_scene(); !result) {
     std::cerr << result.error() << '\n';
     return SDL_APP_FAILURE;
   }
@@ -64,7 +56,7 @@ SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** arg
 }
 
 SDL_AppResult SDL_AppIterate([[maybe_unused]] void* appstate) {
-  return g_app->process_frame();
+  return App::get().process_frame();
 }
 
 SDL_AppResult SDL_AppEvent([[maybe_unused]] void* appstate, SDL_Event* event) {
@@ -73,11 +65,11 @@ SDL_AppResult SDL_AppEvent([[maybe_unused]] void* appstate, SDL_Event* event) {
   case SDL_EVENT_QUIT:
     return SDL_APP_SUCCESS;
   default:
-    return g_app->process_event(*event);
+    return App::get().process_event(*event);
   }
 }
 
 void SDL_AppQuit([[maybe_unused]] void* appstate, [[maybe_unused]] SDL_AppResult result) {
   SDL_DestroyWindow(g_window);
-  g_app->shutdown();
+  App::shutdown();
 }

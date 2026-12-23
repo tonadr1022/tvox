@@ -67,5 +67,5 @@ load_scene_for_launch(const LaunchOptions& options) {
   const char* default_scene = options.project_path.empty() ? "scenes/cube.toml" : "scene.toml";
   const auto scene_path =
       options.scene_path.empty() ? std::filesystem::path{default_scene} : options.scene_path;
-  return scene::load_scene(project_root, scene_path);
+  FATAL_IF(1, "lol");
 }

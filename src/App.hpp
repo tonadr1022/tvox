@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NoGraphicsAPIUtility/shader_types.h"
+#include "core/Assert.hpp"
 #include "core/Types.hpp"
 #include "graphics/debug/ImGuiUI.hpp"
 #include "scene/Scene.hpp"
@@ -9,35 +10,65 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
-#include <span>
 #include <string>
 
 namespace gfx {
 class Renderer;
 } // namespace gfx
 
+namespace scene {
+class SceneManager;
+}
+
 namespace gpu {
 struct Device;
 } // namespace gpu
 
-class App {
+class App : private NonCopyable {
 public:
-  App(float3 position, std::optional<size_t> max_frames, SDL_Window* window);
-  ~App();
+  struct InitInfo {
+    float3 position;
+    std::optional<size_t> max_frames;
+    SDL_Window* window;
+  };
+
+  static App& get() {
+    ASSERT(instance, "App instance not initialized");
+    return *instance;
+  }
+  static void init(const InitInfo& info);
+  static void shutdown();
+
+  AssetManager& assets() {
+    return *asset_mgr_;
+  }
+
+  gfx::Renderer& renderer() {
+    return *renderer_;
+  }
+
   [[nodiscard]]
-  std::expected<void, std::string> load_scene(std::span<const scene::Instance> instances);
+  std::expected<void, std::string> load_scene();
   SDL_AppResult process_event(SDL_Event& event);
   SDL_AppResult process_frame();
   void on_imgui() const;
-  void shutdown();
+
+  explicit App(const InitInfo& info);
 
 private:
+  static scoped_ptr<App> instance;
+  void shutdown_impl();
+
   gpu::Device* device_{};
   // TODO: cross platform ts
   SDL_Window* window_{};
   SDL_MetalView view_{};
   gfx::ImGuiUI imgui_ui_;
+
+  scoped_ptr<AssetManager> asset_mgr_;
   scoped_ptr<gfx::Renderer> renderer_;
+  scoped_ptr<scene::SceneManager> scene_mgr_;
+
   bool mouse_look_{};
   uint8_t mouse_look_button_{};
   float yaw_{-90.f};

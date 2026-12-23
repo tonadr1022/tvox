@@ -2,13 +2,12 @@ add_executable(
   tvox
   main.cpp
   App.cpp
+  Asset.cpp
   LaunchOptions.cpp
   core/FileIo.cpp
   core/Logger.cpp
   graphics/Renderer.cpp
-  graphics/RendererModel.cpp
   graphics/Timestamps.cpp
-  graphics/GeometryManager.cpp
   graphics/CookedShaderLibrary.cpp
   graphics/TextureHeap.cpp
   graphics/debug/ImGuiUI.cpp
@@ -36,6 +35,7 @@ target_link_libraries(
           meshoptimizer
           imgui
           tomlplusplus::tomlplusplus
+          yaml-cpp::yaml-cpp
           spdlog::spdlog)
 
 target_include_directories(

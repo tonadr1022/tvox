@@ -1,5 +1,7 @@
 #include "ModelLoad.hpp"
+#include "App.hpp"
 #include "NoGraphicsAPIUtility/shader_types.h"
+#include "graphics/Renderer.hpp"
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
 #include <cstddef>
@@ -49,9 +51,9 @@ const char* cgltf_result_to_string(cgltf_result result) {
 }
 } // namespace
 
-std::expected<ImportedModel, std::string>
+std::expected<ModelUploadData, std::string>
 load_static_gltf_model(const std::filesystem::path& path) {
-  ImportedModel model;
+  ModelUploadData model;
   const auto parent_dir = path.parent_path();
 
   const cgltf_options options{};
@@ -246,7 +248,7 @@ load_static_gltf_model(const std::filesystem::path& path) {
     auto& index = image_indices[texture->image - data->images];
     if (index == UINT32_MAX) {
       index = static_cast<uint32>(model.images.size());
-      model.images.emplace_back(ImportedModel::ImageParams{
+      model.images.emplace_back(ModelUploadData::ImageParams{
           .path = parent_dir / std::string(texture->image->uri),
       });
     }
@@ -277,3 +279,13 @@ load_static_gltf_model(const std::filesystem::path& path) {
 }
 
 } // namespace gfx
+
+template <>
+ref_ptr<Model> load_asset<Model>(const AssetMetadata& metadata) {
+  auto model_result = gfx::load_static_gltf_model(metadata.path);
+  if (!model_result) {
+    return nullptr;
+  }
+
+  return App::get().renderer().upload_model(model_result.value());
+}
