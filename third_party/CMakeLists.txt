@@ -3,6 +3,7 @@ add_subdirectory(meshoptimizer EXCLUDE_FROM_ALL)
 add_subdirectory(spdlog EXCLUDE_FROM_ALL)
 add_subdirectory(tomlplusplus EXCLUDE_FROM_ALL)
 add_subdirectory(yaml-cpp EXCLUDE_FROM_ALL)
+add_subdirectory(entt)
 
 add_library(
   imgui STATIC imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp

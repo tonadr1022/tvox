@@ -12,6 +12,7 @@
 
 #include "graphics/Renderer.hpp"
 #include "scene/Scene.hpp"
+#include "systems/Systems.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -101,6 +102,7 @@ SDL_AppResult App::process_frame() {
     return SDL_APP_CONTINUE;
   }
 
+  sync_render_instances(scene_mgr_->active_scene()->registry(), *renderer_);
   imgui_ui_.begin_frame();
 
   auto radians = [](float degrees) { return degrees * std::numbers::pi_v<float> / 180.f; };

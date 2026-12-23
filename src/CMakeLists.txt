@@ -6,14 +6,15 @@ add_executable(
   LaunchOptions.cpp
   core/FileIo.cpp
   core/Logger.cpp
-  graphics/Renderer.cpp
+  systems/Systems.cpp
   graphics/Timestamps.cpp
   graphics/CookedShaderLibrary.cpp
   graphics/TextureHeap.cpp
   graphics/debug/ImGuiUI.cpp
   graphics/debug/ImGuiRenderer.cpp
   graphics/ModelLoad.cpp
-  scene/Scene.cpp)
+  scene/Scene.cpp
+  graphics/Renderer.cpp)
 
 # Keep image decoding and mip generation fast in Debug scene launches. Xcode
 # cannot express configuration-specific options on an individual source.
@@ -36,6 +37,7 @@ target_link_libraries(
           imgui
           tomlplusplus::tomlplusplus
           yaml-cpp::yaml-cpp
+          EnTT::EnTT
           spdlog::spdlog)
 
 target_include_directories(

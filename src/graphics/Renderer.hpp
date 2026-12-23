@@ -38,7 +38,8 @@ public:
   };
 
   ref_ptr<Model> upload_model(const ::gfx::ModelUploadData& model);
-  void add_model_instance(const ref_ptr<Model>& model, float3 position);
+  [[nodiscard]]
+  RenderInstanceHandle add_model_instance(const ref_ptr<Model>& model, float3 position);
 
   // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
@@ -96,6 +97,7 @@ private:
     ImGui,
     Count
   };
+
   struct DestroyPipeline {
     void operator()(gpu::PSO* pipeline) const;
   };
@@ -203,4 +205,5 @@ private:
     return pipelines_[static_cast<size_t>(id)].get();
   }
 };
+
 } // namespace gfx

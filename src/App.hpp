@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Asset.hpp"
 #include "NoGraphicsAPIUtility/shader_types.h"
 #include "core/Assert.hpp"
 #include "core/Types.hpp"

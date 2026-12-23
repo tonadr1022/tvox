@@ -374,7 +374,7 @@ ref_ptr<Model> Renderer::upload_model(const ModelUploadData& model) {
   return result;
 }
 
-void Renderer::add_model_instance(const ref_ptr<Model>& model, float3 position) {
+RenderInstanceHandle Renderer::add_model_instance(const ref_ptr<Model>& model, float3 position) {
   ASSERT(model->gpu_model_handle < resident_models_.size());
   const auto& gpu_model = resident_models_[model->gpu_model_handle];
 
@@ -390,9 +390,11 @@ void Renderer::add_model_instance(const ref_ptr<Model>& model, float3 position) 
     });
   }
 
+  auto handle = static_cast<RenderInstanceHandle>(static_render_entities_.size());
   static_render_entities_.emplace_back(
       StaticRenderEntity{.instance_datas = std::move(instance_datas), .position = position});
   instance_datas_dirty_ = true;
+  return handle;
 }
 
 bool Renderer::render_frame(const CameraInfo& camera) {

@@ -1,4 +1,5 @@
 #include "Asset.hpp"
+#include "core/Assert.hpp"
 #include "yaml-cpp/yaml.h"
 
 AssetManager::AssetManager(const InitInfo& info) : asset_dir_(info.asset_dir) {
@@ -20,7 +21,7 @@ void AssetManager::load_all_metadata() {
         } catch (const YAML::Exception& e) {
           LERROR("Failed to load asset metadata {}: (line={} column={} pos={}) {}",
                  meta_file_path.string(), e.mark.line, e.mark.column, e.mark.pos, e.msg);
-          FATAL_IF(1, "lol");
+          FATAL_IF(true, "lol");
         }
       }
     }
