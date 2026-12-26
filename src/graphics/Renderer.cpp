@@ -11,6 +11,7 @@
 #include "core/FileIo.hpp"
 #include "core/Logger.hpp"
 #include "debug/ImGuiRenderer.hpp"
+#include "depth_reduce_shared.h"
 #include "instance_cull_prep_shared.h"
 #include "instance_cull_shared.h"
 #include "instance_data_shared.h"
@@ -18,10 +19,12 @@
 #include "meshlet_cull_shared.h"
 #include "meshlet_pass_shared.h"
 #include "post_process_shared.h"
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
 #include <imgui.h>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -32,6 +35,16 @@
 namespace gfx {
 
 namespace {
+
+uint32 calculate_mip_levels(uint32 x, uint32 y) {
+  uint32 levels = 1;
+  while (x > 1 || y > 1) {
+    x = std::max(x / 2, 1u);
+    y = std::max(y / 2, 1u);
+    levels++;
+  }
+  return levels;
+}
 
 constexpr auto scene_format = gpu::Format::rgba32_float;
 constexpr auto depth_format = gpu::Format::d32_float;
@@ -72,8 +85,13 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
     LINFO("Created pipeline {}", name);
   };
 
+  const auto depth_reduce = shaders.load("depth_reduce:cs_main", ShaderStage::Compute,
+                                         {DEPTH_REDUCE_GROUP_SIZE_X, DEPTH_REDUCE_GROUP_SIZE_Y, 1});
+  store(Pipeline::DepthReduce, "DepthReduce",
+        gpu::create_compute_pso(device_, depth_reduce.stage()));
+
   const auto instance_cull =
-      shaders.load("instance_cull:cs_main", ShaderStage::Compute, MESHLET2_TASK_GROUP_SIZE);
+      shaders.load("instance_cull:cs_main", ShaderStage::Compute, {MESHLET2_TASK_GROUP_SIZE, 1, 1});
   store(Pipeline::InstanceCull, "InstanceCull",
         gpu::create_compute_pso(device_, instance_cull.stage()));
 
@@ -82,7 +100,7 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
         gpu::create_compute_pso(device_, instance_cull_prep.stage()));
 
   const auto meshlet_cull =
-      shaders.load("meshlet_cull:cs_main", ShaderStage::Compute, MESHLET2_TASK_GROUP_SIZE);
+      shaders.load("meshlet_cull:cs_main", ShaderStage::Compute, {MESHLET2_TASK_GROUP_SIZE, 1, 1});
   store(Pipeline::MeshletCull, "MeshletCull",
         gpu::create_compute_pso(device_, meshlet_cull.stage()));
 
@@ -91,7 +109,7 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
         gpu::create_compute_pso(device_, meshlet_cull_prep.stage()));
 
   const auto forward_mesh =
-      shaders.load("meshlet:mesh_main", ShaderStage::Mesh, MESHLET2_TASK_GROUP_SIZE);
+      shaders.load("meshlet:mesh_main", ShaderStage::Mesh, {MESHLET2_TASK_GROUP_SIZE, 1, 1});
   const auto forward_frag = shaders.load("meshlet:fs_main", ShaderStage::Fragment);
   store(Pipeline::Forward, "Forward",
         gpu::create_mesh_pso(device_, {.mesh = forward_mesh.stage(),
@@ -192,13 +210,32 @@ Renderer::Renderer(gpu::Device* device)
   }
   FATAL_IF(!textures_.init(device_, &delete_queue_, latest_timeline_pt_.semaphore, 512),
            "Cannot initialize texture store");
-  // TODO: maybe something other than 16 samplers...
-  samplers_ = gpu::create_sampler_descriptor_heap(device_, 16);
-  FATAL_IF(!samplers_, "Cannot allocate renderer sampler heap");
-  gpu::write_sampler_descriptor(samplers_, 0);
-  gpu::write_sampler_descriptor(
-      samplers_, 1,
-      {.address_u = gpu::AddressMode::clamp_to_edge, .address_v = gpu::AddressMode::clamp_to_edge});
+  sampler_heap_ = gpu::create_sampler_descriptor_heap(device_, 16);
+  FATAL_IF(!sampler_heap_, "Cannot allocate renderer sampler heap");
+  gpu::write_sampler_descriptor(sampler_heap_, 0,
+                                {.min_filter = gpu::Filter::nearest,
+                                 .mag_filter = gpu::Filter::nearest,
+                                 .address_u = gpu::AddressMode::repeat,
+                                 .address_v = gpu::AddressMode::repeat,
+                                 .address_w = gpu::AddressMode::repeat});
+  gpu::write_sampler_descriptor(sampler_heap_, 1,
+                                {.min_filter = gpu::Filter::nearest,
+                                 .mag_filter = gpu::Filter::nearest,
+                                 .address_u = gpu::AddressMode::clamp_to_edge,
+                                 .address_v = gpu::AddressMode::clamp_to_edge,
+                                 .address_w = gpu::AddressMode::clamp_to_edge});
+  gpu::write_sampler_descriptor(sampler_heap_, 2,
+                                {.min_filter = gpu::Filter::linear,
+                                 .mag_filter = gpu::Filter::linear,
+                                 .address_u = gpu::AddressMode::clamp_to_edge,
+                                 .address_v = gpu::AddressMode::clamp_to_edge,
+                                 .address_w = gpu::AddressMode::clamp_to_edge});
+  gpu::write_sampler_descriptor(sampler_heap_, 3,
+                                {.min_filter = gpu::Filter::linear,
+                                 .mag_filter = gpu::Filter::linear,
+                                 .address_u = gpu::AddressMode::repeat,
+                                 .address_v = gpu::AddressMode::repeat,
+                                 .address_w = gpu::AddressMode::repeat});
 }
 
 Renderer::~Renderer() {
@@ -214,10 +251,13 @@ Renderer::~Renderer() {
     frame = {};
   }
   pipelines_ = {};
-  gpu::destroy_render_view(std::exchange(color_, nullptr));
-  gpu::destroy_render_view(std::exchange(depth_, nullptr));
-  scene_color_ = {};
-  scene_depth_ = {};
+  gpu::destroy_render_view(std::exchange(color_view_, nullptr));
+  gpu::destroy_render_view(std::exchange(depth_view_, nullptr));
+  gpu::destroy_render_view(std::exchange(last_frame_depth_view_, nullptr));
+  color_ = {};
+  depth_ = {};
+  last_frame_depth_ = {};
+  depth_pyramid_ = {};
   for (auto& [data, texture] : imgui_textures_) {
     data->SetTexID(ImTextureID_Invalid);
     data->SetStatus(ImTextureStatus_Destroyed);
@@ -225,7 +265,7 @@ Renderer::~Renderer() {
   imgui_textures_.clear();
   resident_models_.clear();
   textures_.shutdown();
-  gpu::destroy_sampler_descriptor_heap(std::exchange(samplers_, nullptr));
+  gpu::destroy_sampler_descriptor_heap(std::exchange(sampler_heap_, nullptr));
   gpu::destroy_timeline_semaphore(latest_timeline_pt_.semaphore);
   latest_timeline_pt_ = {};
   extent_ = {};
@@ -235,6 +275,9 @@ Renderer::~Renderer() {
 std::expected<void, std::string>
 Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint32x2 extent) {
   const gpu::uint32x3 size{extent.x, extent.y, 1};
+  const auto mip_count = calculate_mip_levels(size.x, size.y);
+  textures_.reserve_descriptor_slots(4 + 2 * mip_count, latest_timeline_pt_.value);
+
   auto color =
       textures_.create({.extent = size,
                         .format = scene_format,
@@ -242,29 +285,59 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
   if (!color) {
     return std::unexpected(std::move(color.error()));
   }
-  auto depth = textures_.create({.extent = size,
-                                 .format = depth_format,
-                                 .usage = gpu::TextureUsage::depth_stencil_attachment});
+
+  const gpu::TextureDesc depth_desc{
+      .extent = size,
+      .format = depth_format,
+      .usage = gpu::TextureUsage::depth_stencil_attachment | gpu::TextureUsage::sampled,
+  };
+  auto depth = textures_.create(depth_desc);
   if (!depth) {
     return std::unexpected(std::move(depth.error()));
   }
-  auto* color_view = gpu::create_render_view(color->native());
-  auto* depth_view = gpu::create_render_view(depth->native());
-  if (!color_view || !depth_view) {
-    gpu::destroy_render_view(color_view);
-    gpu::destroy_render_view(depth_view);
+  auto last_frame_depth = textures_.create(depth_desc);
+  if (!last_frame_depth) {
+    return std::unexpected(std::move(last_frame_depth.error()));
+  }
+  auto depth_pyramid =
+      textures_.create({.extent = size,
+                        .mip_levels = mip_count,
+                        .format = gpu::Format::r32_float,
+                        .usage = gpu::TextureUsage::sampled | gpu::TextureUsage::storage},
+                       TextureMipViews::SampledAndStorage);
+  if (!depth_pyramid) {
+    return std::unexpected(std::move(depth_pyramid.error()));
+  }
+
+  using RenderViewOwner = std::unique_ptr<gpu::RenderView, decltype(&gpu::destroy_render_view)>;
+  RenderViewOwner color_view(gpu::create_render_view(color->native()), gpu::destroy_render_view);
+  RenderViewOwner depth_view(gpu::create_render_view(depth->native()), gpu::destroy_render_view);
+  RenderViewOwner last_frame_depth_view(gpu::create_render_view(last_frame_depth->native()),
+                                        gpu::destroy_render_view);
+  if (!color_view || !depth_view || !last_frame_depth_view) {
     return std::unexpected("Cannot create scene render views");
   }
-  gpu::initialize_texture(commands, color->native());
-  gpu::initialize_texture(commands, depth->native());
-  if (color_) {
-    textures_.retire(std::move(scene_color_), latest_timeline_pt_.value, color_);
-    textures_.retire(std::move(scene_depth_), latest_timeline_pt_.value, depth_);
+
+  for (const auto* texture : {&*color, &*depth, &*last_frame_depth, &*depth_pyramid}) {
+    gpu::initialize_texture(commands, texture->native());
   }
-  scene_color_ = std::move(*color);
-  scene_depth_ = std::move(*depth);
-  color_ = color_view;
-  depth_ = depth_view;
+
+  if (color_view_) {
+    textures_.retire(std::move(color_), latest_timeline_pt_.value, color_view_);
+    textures_.retire(std::move(depth_), latest_timeline_pt_.value, depth_view_);
+    textures_.retire(std::move(last_frame_depth_), latest_timeline_pt_.value,
+                     last_frame_depth_view_);
+    textures_.retire(std::move(depth_pyramid_), latest_timeline_pt_.value);
+  }
+
+  color_ = std::move(*color);
+  depth_ = std::move(*depth);
+  last_frame_depth_ = std::move(*last_frame_depth);
+  depth_pyramid_ = std::move(*depth_pyramid);
+  color_view_ = color_view.release();
+  depth_view_ = depth_view.release();
+  last_frame_depth_view_ = last_frame_depth_view.release();
+  depth_history_valid_ = false;
   extent_ = extent;
   return {};
 }
@@ -275,8 +348,8 @@ ref_ptr<Model> Renderer::upload_model(const ModelUploadData& model) {
     throw std::runtime_error("Cannot create upload queue");
   }
   TextureUploadBatch image_uploads{textures_, upload_queue};
-  textures_.reserve_sampled_slots(static_cast<uint32>(model.images.size()),
-                                  latest_timeline_pt_.value);
+  textures_.reserve_descriptor_slots(static_cast<uint32>(model.images.size()),
+                                     latest_timeline_pt_.value);
 
   auto& model_gpu = *resident_models_.emplace_back(std::make_unique<ModelGPUResources>());
 
@@ -437,6 +510,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       return true;
     }
   }
+  std::swap(last_frame_depth_, depth_);
+  std::swap(last_frame_depth_view_, depth_view_);
 
   {
     ScopedTimestampRecorder recorder{frame.timestamps, commands, "frame"};
@@ -454,8 +529,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       LWARN("Cannot update ImGui textures: {}", imgui_textures.error());
     }
 
-    textures_.bind_sampled_heap(commands);
-    gpu::set_sampler_descriptor_heap(commands, samplers_);
+    textures_.bind_descriptor_heap(commands);
+    gpu::set_sampler_descriptor_heap(commands, sampler_heap_);
     using gpu::Access;
     using gpu::Stage;
 
@@ -464,6 +539,39 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 
     const auto meshlet_cull_dispatch_params =
         frame_gpu_allocator.allocate<ComputeDispatchParams>(1);
+    if (depth_history_valid_) {
+      SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "depth_reduce");
+      gpu::barrier(commands, Stage::depth_stencil_tests | Stage::compute,
+                   Access::depth_stencil_write | Access::shader_write, Stage::compute,
+                   Access::shader_read | Access::shader_write);
+      gpu::bind_pso(commands, get_pipeline(Pipeline::DepthReduce));
+
+      auto input_tex_id = last_frame_depth_.sampled_index().value();
+      auto source_extent = extent_;
+      auto destination_extent = extent_;
+      for (const auto& mip : depth_pyramid_.mip_views()) {
+        const auto root = scratch.allocate_root<DepthReducePassRoot>();
+        FATAL_IF(!root.cpu, "No room for depth reduce root");
+        *root.cpu = {
+            .source_extent = {source_extent.x, source_extent.y},
+            .destination_extent = {destination_extent.x, destination_extent.y},
+            .input_tex_id = input_tex_id,
+            .output_tex_id = mip.storage,
+        };
+        const auto groups_x =
+            (destination_extent.x + DEPTH_REDUCE_GROUP_SIZE_X - 1) / DEPTH_REDUCE_GROUP_SIZE_X;
+        const auto groups_y =
+            (destination_extent.y + DEPTH_REDUCE_GROUP_SIZE_Y - 1) / DEPTH_REDUCE_GROUP_SIZE_Y;
+        gpu::dispatch(commands, root.gpu, {groups_x, groups_y, 1});
+        gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
+                     Access::shader_read);
+
+        input_tex_id = mip.sampled;
+        source_extent = destination_extent;
+        destination_extent = {std::max(1u, destination_extent.x / 2),
+                              std::max(1u, destination_extent.y / 2)};
+      }
+    }
 
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "instance_cull_prep");
@@ -548,18 +656,18 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::indirect | Stage::mesh,
                  Access::indirect_read | Access::shader_read);
 
-    gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests,
+    gpu::barrier(commands, Stage::compute | Stage::fragment | Stage::depth_stencil_tests,
                  Access::shader_read | Access::depth_stencil_write,
                  Stage::color_output | Stage::depth_stencil_tests,
                  Access::color_write | Access::depth_stencil_write);
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "forward");
-      gpu::begin_render_pass(commands, {.colors = {{.render_view = color_,
+      gpu::begin_render_pass(commands, {.colors = {{.render_view = color_view_,
                                                     .load = gpu::LoadOp::clear,
                                                     .clear = {0.1f, 0.2f, 0.2f, 1.f}}},
-                                        .depth = {.render_view = depth_,
+                                        .depth = {.render_view = depth_view_,
                                                   .load = gpu::LoadOp::clear,
-                                                  .store = gpu::StoreOp::discard}});
+                                                  .store = gpu::StoreOp::store}});
       gpu::set_depth_stencil(
           commands,
           {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
@@ -567,6 +675,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       draw_static_models(commands, scratch, view_proj, meshlet_draw_dispatch_params.range,
                          meshlet_draws_alloc.range);
       gpu::end_render_pass(commands);
+      depth_history_valid_ = true;
     }
 
     gpu::barrier(commands, Stage::color_output, Access::color_write, Stage::fragment,
@@ -578,7 +687,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
       gpu::bind_pso(commands, get_pipeline(Pipeline::PostProcess));
       const auto root = scratch.allocate_root<PostProcessRoot>();
       FATAL_IF(!root.cpu, "No room for post process root");
-      *root.cpu = {.mult = 1.f, .tex = scene_color_.sampled_index().value()};
+      *root.cpu = {.mult = 1.f, .tex = color_.sampled_index().value()};
       gpu::draw(commands, root.gpu, 3);
       if (imgui_textures) {
         draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);

@@ -34,7 +34,7 @@ std::expected<void, std::string> Renderer::update_imgui_textures() {
     if (data->Format != ImTextureFormat_RGBA32) {
       return std::unexpected("Unsupported ImGui texture format");
     }
-    textures_.reserve_sampled_slots(1, latest_timeline_pt_.value);
+    textures_.reserve_descriptor_slots(1, latest_timeline_pt_.value);
 
     gpu::UploadQueue queue{device_};
     if (!queue.valid()) {

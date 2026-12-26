@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <limits>
 #include <list>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -14,6 +15,13 @@
 
 namespace gfx {
 class TextureStore;
+
+enum class TextureMipViews { None, SampledAndStorage };
+
+struct TextureMipView {
+  uint32 sampled;
+  uint32 storage;
+};
 
 class Texture {
 public:
@@ -29,6 +37,9 @@ public:
     return placement_.texture;
   }
   std::optional<uint32> sampled_index() const;
+  std::span<const TextureMipView> mip_views() const {
+    return {mip_views_.get(), mip_view_count_};
+  }
 
 private:
   friend class TextureStore;
@@ -48,7 +59,11 @@ private:
   Page* page_{};
   gpu::PlacedTexture placement_{};
   uint32 binding_ = no_binding;
+  std::unique_ptr<TextureMipView[]> mip_views_;
+  uint32 mip_view_count_{};
 };
+
+class TextureDescriptorStore {};
 
 class TextureStore {
 public:
@@ -59,9 +74,10 @@ public:
   void shutdown() noexcept;
 
   // Reserve free slots at a frame boundary. last_frame covers all submissions using the heap.
-  void reserve_sampled_slots(uint32 additional, uint64 last_frame);
-  std::expected<Texture, std::string> create(const gpu::TextureDesc& desc);
-  void bind_sampled_heap(gpu::CommandBuffer* commands) const;
+  void reserve_descriptor_slots(uint32 additional, uint64 last_frame);
+  std::expected<Texture, std::string> create(const gpu::TextureDesc& desc,
+                                             TextureMipViews mip_views = TextureMipViews::None);
+  void bind_descriptor_heap(gpu::CommandBuffer* commands) const;
   // Transfers ownership of the optional view as well as the texture.
   void retire(Texture&& texture, uint64 last_use, gpu::RenderView* view = nullptr) noexcept;
 
@@ -69,7 +85,11 @@ private:
   friend class Texture;
   friend class TextureUploadBatch;
   std::expected<Texture, std::string> place(const gpu::TextureDesc& desc);
-  void release(Texture::Page* page, gpu::PlacedTexture placement, uint32 binding) noexcept;
+  uint32 allocate_descriptor(const gpu::Texture* texture, gpu::TextureDescriptorType type,
+                             const gpu::TextureDescriptorDesc& view = {});
+  void release_descriptor(uint32 binding) noexcept;
+  void release(Texture::Page* page, gpu::PlacedTexture placement, uint32 binding,
+               std::span<const TextureMipView> mip_views) noexcept;
 
   gpu::Device* device_{};
   gpu::TimelineSemaphore* frame_timeline_{};

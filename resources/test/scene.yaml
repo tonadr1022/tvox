@@ -13,4 +13,4 @@ entities:
         rotation: [0.0, 0.0, 0.0]
         scale: 1.0
       - type: "Model"
-        guid: 2
+        guid: 1

@@ -43,7 +43,7 @@ std::string_view stage_name(ShaderStageKind stage) {
 gpu::ShaderStage ShaderCode::stage() const& {
   return {.code = {bytes.data(), bytes.size()},
           .entry_point = entry.c_str(),
-          .threadgroup_size = {threads, 1, 1}};
+          .threadgroup_size = threadgroup_size};
 }
 
 CookedShaderLibrary::CookedShaderLibrary(const std::filesystem::path& directory) {
@@ -91,7 +91,7 @@ CookedShaderLibrary::CookedShaderLibrary(const std::filesystem::path& directory)
 }
 
 ShaderCode CookedShaderLibrary::load(std::string_view id, ShaderStageKind expected_stage,
-                                     uint32 threads) const {
+                                     gpu::uint32x3 threadgroup_size) const {
   const auto entry = entries_.find(id);
   if (entry == entries_.end()) {
     throw std::runtime_error(
@@ -114,7 +114,9 @@ ShaderCode CookedShaderLibrary::load(std::string_view id, ShaderStageKind expect
   if (bytes->empty()) {
     throw std::runtime_error(std::format("Shader '{}' has an empty blob", id));
   }
-  return {.bytes = std::move(*bytes), .entry = metadata.native_entry, .threads = threads};
+  return {.bytes = std::move(*bytes),
+          .entry = metadata.native_entry,
+          .threadgroup_size = threadgroup_size};
 }
 
 } // namespace gfx

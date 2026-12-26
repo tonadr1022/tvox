@@ -16,7 +16,7 @@ enum class ShaderStageKind { Task, Mesh, Vertex, Fragment, Compute };
 struct ShaderCode {
   std::vector<std::byte> bytes;
   std::string entry;
-  uint32 threads;
+  gpu::uint32x3 threadgroup_size{1, 1, 1};
 
   [[nodiscard]]
   gpu::ShaderStage stage() const&;
@@ -28,7 +28,8 @@ public:
   explicit CookedShaderLibrary(const std::filesystem::path& directory);
 
   [[nodiscard]]
-  ShaderCode load(std::string_view id, ShaderStageKind expected_stage, uint32 threads = 1) const;
+  ShaderCode load(std::string_view id, ShaderStageKind expected_stage,
+                  gpu::uint32x3 threadgroup_size = {1, 1, 1}) const;
 
 private:
   struct Entry {

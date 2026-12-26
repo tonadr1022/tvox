@@ -89,6 +89,7 @@ private:
 
   enum class Pipeline : size_t {
     Forward,
+    DepthReduce,
     InstanceCull,
     InstanceCullPrep,
     MeshletCull,
@@ -151,12 +152,17 @@ private:
   std::vector<StaticRenderEntity> static_render_entities_;
 
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
-  Texture scene_color_;
-  Texture scene_depth_;
-  gpu::SamplerDescriptorHeap* samplers_{};
+  Texture color_;
+  Texture depth_;
+  Texture last_frame_depth_;
+  gpu::SamplerDescriptorHeap* sampler_heap_{};
   gpu::uint32x2 extent_{};
-  gpu::RenderView* color_{};
-  gpu::RenderView* depth_{};
+  gpu::RenderView* color_view_{};
+  gpu::RenderView* depth_view_{};
+  gpu::RenderView* last_frame_depth_view_{};
+  bool depth_history_valid_{};
+
+  Texture depth_pyramid_;
 
   struct MaterialMgr {
     using MaterialT = MaterialGPUData;
