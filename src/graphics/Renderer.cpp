@@ -273,8 +273,10 @@ Renderer::~Renderer() {
   pipelines_ = {};
   gpu::destroy_render_view(std::exchange(color_view_, nullptr));
   gpu::destroy_render_view(std::exchange(depth_view_, nullptr));
+  gpu::destroy_render_view(std::exchange(display_view_, nullptr));
   color_ = {};
   depth_ = {};
+  display_ = {};
   depth_pyramid_.reset();
   for (auto& [data, texture] : imgui_textures_) {
     data->SetTexID(ImTextureID_Invalid);
@@ -315,6 +317,13 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
                gpu::TextureUsage::transfer_source,
   };
   auto depth = textures_.create(depth_desc);
+  Texture display;
+  if (options_.headless_extent) {
+    display = textures_.create(
+        {.extent = size,
+         .format = display_format,
+         .usage = gpu::TextureUsage::color_attachment | gpu::TextureUsage::transfer_source});
+  }
   auto pyramid_texture =
       textures_.create({.extent = {pyramid_extent.x, pyramid_extent.y, 1},
                         .mip_levels = mip_count,
@@ -343,29 +352,39 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
   using RenderViewOwner = std::unique_ptr<gpu::RenderView, decltype(&gpu::destroy_render_view)>;
   RenderViewOwner color_view(gpu::create_render_view(color.native()), gpu::destroy_render_view);
   RenderViewOwner depth_view(gpu::create_render_view(depth.native()), gpu::destroy_render_view);
+  RenderViewOwner display_view(options_.headless_extent ? gpu::create_render_view(display.native())
+                                                        : nullptr,
+                               gpu::destroy_render_view);
 
-  if (!color_view || !depth_view) {
+  if (!color_view || !depth_view || (options_.headless_extent && !display_view)) {
     return std::unexpected("Cannot create scene render views");
   }
 
   for (const auto* texture : {&color, &depth, &depth_pyramid->texture}) {
     gpu::initialize_texture(commands, texture->native());
   }
+  if (options_.headless_extent) {
+    gpu::initialize_texture(commands, display.native());
+  }
 
   if (color_view_) {
     struct RenderTargets {
       Texture color;
       Texture depth;
+      Texture display;
       std::unique_ptr<DepthPyramid> pyramid;
       RenderViewOwner color_view;
       RenderViewOwner depth_view;
+      RenderViewOwner display_view;
     };
     auto old_targets = std::make_unique<RenderTargets>(RenderTargets{
         .color = std::move(color_),
         .depth = std::move(depth_),
+        .display = std::move(display_),
         .pyramid = std::move(depth_pyramid_),
         .color_view = RenderViewOwner(color_view_, gpu::destroy_render_view),
         .depth_view = RenderViewOwner(depth_view_, gpu::destroy_render_view),
+        .display_view = RenderViewOwner(display_view_, gpu::destroy_render_view),
     });
     delete_queue_.defer(latest_timeline_pt_.value,
                         [targets = old_targets.release()]() noexcept { delete targets; });
@@ -373,9 +392,11 @@ Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint3
 
   color_ = std::move(color);
   depth_ = std::move(depth);
+  display_ = std::move(display);
   depth_pyramid_ = std::move(depth_pyramid);
   color_view_ = color_view.release();
   depth_view_ = depth_view.release();
+  display_view_ = display_view.release();
   previous_hiz_ = {};
   extent_ = extent;
   return {};
@@ -531,20 +552,35 @@ bool Renderer::render_frame(const CameraInfo& camera) {
   rebuild_mesh_gpu_datas_if_dirty();
 
   auto* commands = gpu::begin_commands(frame.pool);
-  const auto drawable = gpu::acquire(commands);
-  if (!drawable.render_view) {
-    return false;
+  gpu::RenderView* target_view{};
+  gpu::uint32x2 target_extent{};
+  if (options_.headless_extent) {
+    target_extent = *options_.headless_extent;
+  } else {
+    const auto drawable = gpu::acquire(commands);
+    if (!drawable.render_view) {
+      return false;
+    }
+    target_view = drawable.render_view;
+    target_extent = drawable.extent;
   }
 
-  if (drawable.extent.x != extent_.x || drawable.extent.y != extent_.y) {
-    if (auto result = resize_render_target_textures(commands, drawable.extent); !result) {
+  if (target_extent.x != extent_.x || target_extent.y != extent_.y) {
+    if (auto result = resize_render_target_textures(commands, target_extent); !result) {
       LWARN("Cannot resize scene targets: {}", result.error());
-      gpu::begin_render_pass(commands, {.colors = {{.render_view = drawable.render_view,
-                                                    .load = gpu::LoadOp::clear}}});
-      gpu::end_render_pass(commands);
-      present(commands, frame);
-      return true;
+      if (target_view) {
+        gpu::begin_render_pass(
+            commands, {.colors = {{.render_view = target_view, .load = gpu::LoadOp::clear}}});
+        gpu::end_render_pass(commands);
+        present(commands, frame);
+        return true;
+      }
+      gpu::end_commands(commands);
+      return false;
     }
+  }
+  if (options_.headless_extent) {
+    target_view = display_view_;
   }
 
   {
@@ -559,8 +595,10 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     const auto view =
         math::look_at_rh(camera.position, camera.position + camera.forward, float3(0, 1, 0));
 
-    const auto imgui_textures = update_imgui_textures();
-    if (!imgui_textures) {
+    const bool draw_ui = !options_.headless_extent;
+    const auto imgui_textures =
+        draw_ui ? update_imgui_textures() : std::expected<void, std::string>{};
+    if (draw_ui && !imgui_textures) {
       LWARN("Cannot update ImGui textures: {}", imgui_textures.error());
     }
 
@@ -574,14 +612,14 @@ bool Renderer::render_frame(const CameraInfo& camera) {
                  Access::shader_read);
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "post_process");
-      gpu::begin_render_pass(commands, {.colors = {{.render_view = drawable.render_view,
-                                                    .load = gpu::LoadOp::discard}}});
+      gpu::begin_render_pass(
+          commands, {.colors = {{.render_view = target_view, .load = gpu::LoadOp::discard}}});
       gpu::bind_pso(commands, get_pipeline(Pipeline::PostProcess));
       const auto root = scratch.allocate_root<PostProcessRoot>();
       FATAL_IF(!root.cpu, "No room for post process root");
       *root.cpu = {.mult = 1.f, .tex = color_.sampled_index().value()};
       gpu::draw(commands, root.gpu, 3);
-      if (imgui_textures) {
+      if (draw_ui && imgui_textures) {
         draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
       }
       gpu::end_render_pass(commands);
@@ -976,7 +1014,12 @@ void Renderer::on_imgui() const {
 void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {
   gpu::end_commands(commands);
   ++latest_timeline_pt_.value;
-  gpu::submit_and_present(device_, {.commands = {commands}, .completion = latest_timeline_pt_});
+  const gpu::SubmitDesc submit_desc{.commands = {commands}, .completion = latest_timeline_pt_};
+  if (options_.headless_extent) {
+    gpu::submit(device_, submit_desc);
+  } else {
+    gpu::submit_and_present(device_, submit_desc);
+  }
   frame.completion = latest_timeline_pt_;
   frame_index_ = (frame_index_ + 1) % frames_.size();
 }

@@ -20,6 +20,31 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
       options.benchmark = true;
       continue;
     }
+    if (arg == "--headless") {
+      options.headless = true;
+      continue;
+    }
+    if (arg == "--extent") {
+      if (++i == argc) {
+        return std::unexpected{"--extent requires WxH (e.g. 1920x1080)"};
+      }
+      const std::string_view spec{argv[i]};
+      const size_t sep = spec.find('x');
+      if (sep == std::string_view::npos || sep == 0 || sep + 1 == spec.size()) {
+        return std::unexpected{"--extent requires WxH (e.g. 1920x1080)"};
+      }
+      uint32_t width{};
+      uint32_t height{};
+      const auto w_res = std::from_chars(spec.data(), spec.data() + sep, width);
+      const auto h_res = std::from_chars(spec.data() + sep + 1, spec.data() + spec.size(), height);
+      if (w_res.ec != std::errc{} || w_res.ptr != spec.data() + sep || h_res.ec != std::errc{} ||
+          h_res.ptr != spec.data() + spec.size() || width == 0 || height == 0 || width > 16384 ||
+          height > 16384) {
+        return std::unexpected{"--extent requires WxH with positive dimensions up to 16384"};
+      }
+      options.extent = LaunchOptions::Extent{.width = width, .height = height};
+      continue;
+    }
     if (arg == "--no-hiz") {
       options.occlusion_culling = false;
       continue;
@@ -64,7 +89,8 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
     } else {
       return std::unexpected{"usage: tvox [--project directory] [--scene path | --model path] "
                              "[--frames count] [--hiz-size extent] [--no-hiz] [--benchmark] "
-                             "[--capture-color path] [--capture-depth path]"};
+                             "[--headless [--extent WxH]] [--capture-color path] "
+                             "[--capture-depth path]"};
     }
 
     uint64_t frames{};
@@ -79,6 +105,12 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
   }
   if (!options.scene_path.empty() && !options.model_path.empty()) {
     return std::unexpected{"--scene and --model are mutually exclusive"};
+  }
+  if (options.extent && !options.headless) {
+    return std::unexpected{"--extent requires --headless"};
+  }
+  if (options.headless && !options.frame_limit) {
+    return std::unexpected{"--headless requires --frames"};
   }
   if ((!options.capture_color_path.empty() || !options.capture_depth_path.empty()) &&
       !options.frame_limit) {

@@ -18,31 +18,37 @@ SDL_Window* g_window;
 SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** argv) {
   Logger::init();
 
-#ifdef __APPLE__
-  SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
-#endif
-
-  if (!SDL_Init(SDL_INIT_VIDEO)) {
-    return SDL_APP_FAILURE;
-  }
-
-  SDL_WindowFlags window_flags{SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_MAXIMIZED |
-                               SDL_WINDOW_RESIZABLE};
-
-#ifdef __APPLE__
-  window_flags |= SDL_WINDOW_METAL;
-#endif
-
-  g_window = SDL_CreateWindow("TVOX", 1280, 720, window_flags);
-  if (!g_window) {
-    return SDL_APP_FAILURE;
-  }
-  SDL_RaiseWindow(g_window);
-
   const auto options = parse_launch_options(argc, argv);
   if (!options) {
     std::cerr << options.error() << '\n';
     return SDL_APP_FAILURE;
+  }
+
+  std::optional<uint2> headless_extent;
+  if (options->headless) {
+    const auto ext = options->extent.value_or(LaunchOptions::Extent{});
+    headless_extent = uint2{ext.width, ext.height};
+  } else {
+#ifdef __APPLE__
+    SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
+#endif
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+      return SDL_APP_FAILURE;
+    }
+
+    SDL_WindowFlags window_flags{SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_MAXIMIZED |
+                                 SDL_WINDOW_RESIZABLE};
+
+#ifdef __APPLE__
+    window_flags |= SDL_WINDOW_METAL;
+#endif
+
+    g_window = SDL_CreateWindow("TVOX", 1280, 720, window_flags);
+    if (!g_window) {
+      return SDL_APP_FAILURE;
+    }
+    SDL_RaiseWindow(g_window);
   }
 
   const auto camera_position =
@@ -53,6 +59,7 @@ SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** arg
       .hiz_max_extent = options->hiz_max_extent,
       .occlusion_culling = options->occlusion_culling,
       .benchmark = options->benchmark,
+      .headless_extent = headless_extent,
       .capture_color_path = options->capture_color_path,
       .capture_depth_path = options->capture_depth_path,
       .window = g_window,
@@ -82,6 +89,9 @@ SDL_AppResult SDL_AppEvent([[maybe_unused]] void* appstate, SDL_Event* event) {
 }
 
 void SDL_AppQuit([[maybe_unused]] void* appstate, [[maybe_unused]] SDL_AppResult result) {
-  SDL_DestroyWindow(g_window);
+  if (g_window) {
+    SDL_DestroyWindow(g_window);
+    g_window = nullptr;
+  }
   App::shutdown();
 }

@@ -34,6 +34,7 @@ public:
     uint32 hiz_max_extent;
     bool occlusion_culling;
     bool benchmark;
+    std::optional<uint2> headless_extent;
     std::filesystem::path capture_color_path;
     std::filesystem::path capture_depth_path;
     SDL_Window* window;

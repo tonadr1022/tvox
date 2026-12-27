@@ -27,6 +27,7 @@ public:
     uint32 hiz_max_extent = 1024;
     bool occlusion_culling = true;
     bool benchmark = false;
+    std::optional<gpu::uint32x2> headless_extent;
   };
 
   explicit Renderer(gpu::Device* device, Options options);
@@ -182,10 +183,12 @@ private:
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture color_;
   Texture depth_;
+  Texture display_;
   gpu::SamplerDescriptorHeap* sampler_heap_{};
   gpu::uint32x2 extent_{};
   gpu::RenderView* color_view_{};
   gpu::RenderView* depth_view_{};
+  gpu::RenderView* display_view_{};
   HiZCullParams previous_hiz_{};
 
   struct DepthPyramid {

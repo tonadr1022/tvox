@@ -10,10 +10,17 @@
 #include <vector>
 
 struct LaunchOptions {
+  struct Extent {
+    uint32_t width = 1920;
+    uint32_t height = 1080;
+  };
+
   std::optional<uint64_t> frame_limit;
   uint32_t hiz_max_extent = 1024;
   bool occlusion_culling = true;
   bool benchmark = false;
+  bool headless = false;
+  std::optional<Extent> extent;
   std::filesystem::path capture_color_path;
   std::filesystem::path capture_depth_path;
   std::filesystem::path project_path;

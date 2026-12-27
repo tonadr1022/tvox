@@ -66,20 +66,32 @@ App::App(const InitInfo& info)
       AssetManager::InitInfo{.asset_dir = std::filesystem::current_path() / "resources/test"});
   scene_mgr_ = make_scoped<scene::SceneManager>();
 
-  imgui_ui_.init(window_);
+  if (window_) {
+    imgui_ui_.init(window_);
 
-  view_ = SDL_Metal_CreateView(window_);
-  FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
-  const auto device_init_result = gpu::create_device(
-      // TODO: 1 spot for swapchain format.
-      {.window = SDL_Metal_GetLayer(view_), .swapchain_format = gpu::Format::bgra8_unorm});
-  FATAL_IF(!device_init_result.device, "NoGraphicsAPI device creation failed ({})",
-           static_cast<int>(device_init_result.error));
-  device_ = device_init_result.device;
+    view_ = SDL_Metal_CreateView(window_);
+    FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
+    const auto device_init_result = gpu::create_device(
+        // TODO: 1 spot for swapchain format.
+        {.window = SDL_Metal_GetLayer(view_), .swapchain_format = gpu::Format::bgra8_unorm});
+    FATAL_IF(!device_init_result.device, "NoGraphicsAPI device creation failed ({})",
+             static_cast<int>(device_init_result.error));
+    device_ = device_init_result.device;
+  } else {
+    const auto device_init_result = gpu::create_device({});
+    FATAL_IF(!device_init_result.device, "NoGraphicsAPI headless device creation failed ({})",
+             static_cast<int>(device_init_result.error));
+    device_ = device_init_result.device;
+  }
+  const std::optional<gpu::uint32x2> renderer_headless_extent =
+      info.headless_extent ? std::optional<gpu::uint32x2>{gpu::uint32x2{
+                                 .x = info.headless_extent->x, .y = info.headless_extent->y}}
+                           : std::nullopt;
   renderer_ = make_scoped<gfx::Renderer>(device_, gfx::Renderer::Options{
                                                       .hiz_max_extent = info.hiz_max_extent,
                                                       .occlusion_culling = info.occlusion_culling,
                                                       .benchmark = info.benchmark,
+                                                      .headless_extent = renderer_headless_extent,
                                                   });
 }
 
@@ -113,7 +125,7 @@ std::expected<void, std::string> App::load_scene(const std::filesystem::path& pa
 }
 
 SDL_AppResult App::process_event(SDL_Event& event) {
-  if (benchmark_) {
+  if (!window_ || benchmark_) {
     return SDL_APP_CONTINUE;
   }
   imgui_ui_.process_event(event);
@@ -152,13 +164,15 @@ SDL_AppResult App::process_frame() {
   const float delta_time = std::chrono::duration<float>(now - previous_frame_).count();
   previous_frame_ = now;
 
-  if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0) {
+  if (window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0) {
     SDL_Delay(10);
     return SDL_APP_CONTINUE;
   }
 
   sync_render_instances(scene_mgr_->active_scene()->registry(), *renderer_);
-  imgui_ui_.begin_frame();
+  if (window_) {
+    imgui_ui_.begin_frame();
+  }
 
   auto radians = [](float degrees) { return degrees * std::numbers::pi_v<float> / 180.f; };
   const float yaw_radians = radians(yaw_);
@@ -167,7 +181,7 @@ SDL_AppResult App::process_frame() {
                        std::sin(yaw_radians) * std::cos(pitch_radians)};
   const float3 right = math::normalize(math::cross(forward, float3{0, 1, 0}));
   float3 offset{};
-  if (!benchmark_ && !imgui_ui_.wants_keyboard()) {
+  if (window_ && !benchmark_ && !imgui_ui_.wants_keyboard()) {
     const bool* keys = SDL_GetKeyboardState(nullptr);
     if (keys[SDL_SCANCODE_W]) {
       offset += forward;
@@ -193,7 +207,7 @@ SDL_AppResult App::process_frame() {
     position_ += math::normalize(offset) * (5.f * delta_time);
   }
 
-  if (!benchmark_) {
+  if (window_ && !benchmark_) {
     ImGuiStyle& style = ImGui::GetStyle();
     const bool cmd_or_ctrl = ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl;
 
@@ -217,7 +231,9 @@ SDL_AppResult App::process_frame() {
     ImGui::End();
   }
 
-  imgui_ui_.end_frame();
+  if (window_) {
+    imgui_ui_.end_frame();
+  }
 
   if (renderer_->render_frame({.position = position_, .forward = forward})) {
     ++rendered_frames_;
@@ -247,9 +263,14 @@ void App::shutdown_impl() {
   LINFO("Presented {} frames", rendered_frames_);
   renderer_.reset();
 
-  imgui_ui_.shutdown();
+  if (window_) {
+    imgui_ui_.shutdown();
+  }
 
   gpu::destroy_device(device_);
 
-  SDL_Metal_DestroyView(view_);
+  if (view_) {
+    SDL_Metal_DestroyView(view_);
+    view_ = nullptr;
+  }
 }
