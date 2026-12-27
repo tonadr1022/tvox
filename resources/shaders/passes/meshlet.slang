@@ -27,8 +27,7 @@ mesh shader needs to be given a cmd, not a meshlet range.
 
 [outputtopology("triangle")]
 [shader("mesh")]
-// TODO: figure this out
-[numthreads(32, 1, 1)]
+[numthreads(MESHLET_MESH_GROUP_SIZE, 1, 1)]
 void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
                out vertices MeshletVOut vertices[MESHLET2_MAX_VERTICES],
                out indices uint3 triangles[MESHLET2_MAX_TRIANGLES],
@@ -50,7 +49,7 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
   const uint triangle_count = meshlet.packed_counts >> 16u;
   SetMeshOutputCounts(vertex_count, triangle_count);
   for (uint vertex_idx = thread_idx; vertex_idx < vertex_count;
-       vertex_idx += MESHLET2_TASK_GROUP_SIZE) {
+       vertex_idx += MESHLET_MESH_GROUP_SIZE) {
     const uint source_vertex_idx = mesh.meshlet_vertices[meshlet.vertex_offset + vertex_idx];
     const Vertex source_vertex = mesh.vertices[source_vertex_idx];
     MeshletVOut output_vertex;
@@ -60,7 +59,7 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
   }
 
   for (uint triangle_idx = thread_idx; triangle_idx < triangle_count;
-       triangle_idx += MESHLET2_TASK_GROUP_SIZE) {
+       triangle_idx += MESHLET_MESH_GROUP_SIZE) {
     const uint packed = mesh.meshlet_triangles[meshlet.triangle_offset + triangle_idx].packed_indices;
     triangles[triangle_idx] = uint3(packed & 0xFFu, (packed >> 8u) & 0xFFu, (packed >> 16u) & 0xFFu);
 

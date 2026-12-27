@@ -123,7 +123,7 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
         gpu::create_compute_pso(device_, meshlet_cull_prep.stage()));
 
   const auto forward_mesh =
-      shaders.load("meshlet:mesh_main", ShaderStage::Mesh, {MESHLET2_TASK_GROUP_SIZE, 1, 1});
+      shaders.load("meshlet:mesh_main", ShaderStage::Mesh, {MESHLET_MESH_GROUP_SIZE, 1, 1});
   const auto forward_frag = shaders.load("meshlet:fs_main", ShaderStage::Fragment);
   store(Pipeline::Forward, "Forward",
         gpu::create_mesh_pso(device_, {.mesh = forward_mesh.stage(),
