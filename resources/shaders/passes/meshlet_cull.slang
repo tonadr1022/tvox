@@ -178,12 +178,6 @@ void cs_cull_primary(uint thread_idx: SV_GroupIndex, uint2 group: SV_GroupID) {
   if (group_index >= g_root.state->primary_range_count) {
     return;
   }
-  if (thread_idx == 0) {
-    s_visible_count.store(0);
-    s_deferred_count.store(0);
-    s_triangle_count.store(0);
-  }
-  GroupMemoryBarrierWithGroupSync();
 
   const MeshletRange range = g_root.meshlet_ranges[group_index];
   MeshletDraw draw = {};
@@ -192,7 +186,7 @@ void cs_cull_primary(uint thread_idx: SV_GroupIndex, uint2 group: SV_GroupID) {
 
   bool visible = false;
   bool deferred = false;
-  uint local_slot = 0;
+  uint triangles = 0;
   if (thread_idx < range.meshlet_count) {
     const InstanceGPUData instance = g_root.instances[draw.instance_id];
     const MeshletGPUData meshlet =
@@ -202,32 +196,72 @@ void cs_cull_primary(uint thread_idx: SV_GroupIndex, uint2 group: SV_GroupID) {
       visible = !is_sphere_occluded(sphere);
       deferred = !visible;
       if (visible) {
-        local_slot = s_visible_count.add(1u);
-        s_triangle_count.add(meshlet.packed_counts >> 16u);
-      } else {
-        local_slot = s_deferred_count.add(1u);
+        triangles = meshlet.packed_counts >> 16u;
       }
     }
   }
 
-  GroupMemoryBarrierWithGroupSync();
-  if (thread_idx == 0) {
-    const uint visible_count = s_visible_count.load();
-    if (visible_count != 0) {
-      s_visible_base = g_root.state->primary.draw_count.add(visible_count);
-      g_root.state->primary.triangle_count.add(s_triangle_count.load());
+  const uint wave_visible_count = WaveActiveSum(uint(visible));
+  const uint wave_visible_slot = WavePrefixSum(uint(visible));
+  const uint wave_triangles = WaveActiveSum(triangles);
+  const uint wave_deferred_count = WaveActiveSum(uint(deferred));
+  const uint wave_deferred_slot = WavePrefixSum(uint(deferred));
+
+  uint visible_index = 0;
+  uint deferred_index = 0;
+  if (WaveGetLaneCount() >= MESHLET2_TASK_GROUP_SIZE) {
+    uint visible_base = 0;
+    if (WaveIsFirstLane() && wave_visible_count != 0) {
+      visible_base = g_root.state->primary.draw_count.add(wave_visible_count);
+      g_root.state->primary.triangle_count.add(wave_triangles);
     }
-    const uint deferred_count = s_deferred_count.load();
-    if (deferred_count != 0) {
-      s_deferred_base = g_root.state->deferred_count.add(deferred_count);
+    visible_index = WaveReadLaneFirst(visible_base) + wave_visible_slot;
+
+    uint deferred_base = 0;
+    if (WaveIsFirstLane() && wave_deferred_count != 0) {
+      deferred_base = g_root.state->deferred_count.add(wave_deferred_count);
     }
+    deferred_index = WaveReadLaneFirst(deferred_base) + wave_deferred_slot;
+  } else {
+    if (thread_idx == 0) {
+      s_visible_count.store(0);
+      s_deferred_count.store(0);
+      s_triangle_count.store(0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint wave_visible_base = 0;
+    if (WaveIsFirstLane() && wave_visible_count != 0) {
+      wave_visible_base = s_visible_count.add(wave_visible_count);
+      s_triangle_count.add(wave_triangles);
+    }
+    uint wave_deferred_base = 0;
+    if (WaveIsFirstLane() && wave_deferred_count != 0) {
+      wave_deferred_base = s_deferred_count.add(wave_deferred_count);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (thread_idx == 0) {
+      const uint visible_count = s_visible_count.load();
+      if (visible_count != 0) {
+        s_visible_base = g_root.state->primary.draw_count.add(visible_count);
+        g_root.state->primary.triangle_count.add(s_triangle_count.load());
+      }
+      const uint deferred_count = s_deferred_count.load();
+      if (deferred_count != 0) {
+        s_deferred_base = g_root.state->deferred_count.add(deferred_count);
+      }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    visible_index = s_visible_base + WaveReadLaneFirst(wave_visible_base) + wave_visible_slot;
+    deferred_index = s_deferred_base + WaveReadLaneFirst(wave_deferred_base) + wave_deferred_slot;
   }
-  GroupMemoryBarrierWithGroupSync();
 
   if (visible) {
-    g_root.visible_draws[s_visible_base + local_slot] = draw;
+    g_root.visible_draws[visible_index] = draw;
   } else if (deferred) {
-    g_root.deferred_draws[s_deferred_base + local_slot] = draw;
+    g_root.deferred_draws[deferred_index] = draw;
   }
 }
 
@@ -239,16 +273,11 @@ void cs_cull_retest(uint thread_idx: SV_GroupIndex, uint2 group: SV_GroupID) {
   if (group_index * MESHLET2_TASK_GROUP_SIZE >= deferred_count) {
     return;
   }
-  if (thread_idx == 0) {
-    s_visible_count.store(0);
-    s_triangle_count.store(0);
-  }
-  GroupMemoryBarrierWithGroupSync();
 
   const uint deferred_index = group_index * MESHLET2_TASK_GROUP_SIZE + thread_idx;
   MeshletDraw draw = {};
   bool visible = false;
-  uint local_slot = 0;
+  uint triangles = 0;
   if (deferred_index < deferred_count) {
     draw = g_root.deferred_draws[deferred_index];
     const InstanceGPUData instance = g_root.instances[draw.instance_id];
@@ -257,22 +286,49 @@ void cs_cull_retest(uint thread_idx: SV_GroupIndex, uint2 group: SV_GroupID) {
     const float4 sphere = world_bounding_sphere(instance, meshlet);
     if (!is_sphere_occluded(sphere)) {
       visible = true;
-      local_slot = s_visible_count.add(1u);
-      s_triangle_count.add(meshlet.packed_counts >> 16u);
+      triangles = meshlet.packed_counts >> 16u;
     }
   }
 
-  GroupMemoryBarrierWithGroupSync();
-  if (thread_idx == 0) {
-    const uint visible_count = s_visible_count.load();
-    if (visible_count != 0) {
-      s_visible_base = g_root.state->retest.draw_count.add(visible_count);
-      g_root.state->retest.triangle_count.add(s_triangle_count.load());
+  const uint wave_visible_count = WaveActiveSum(uint(visible));
+  const uint wave_visible_slot = WavePrefixSum(uint(visible));
+  const uint wave_triangles = WaveActiveSum(triangles);
+
+  uint visible_index = 0;
+  if (WaveGetLaneCount() >= MESHLET2_TASK_GROUP_SIZE) {
+    uint visible_base = 0;
+    if (WaveIsFirstLane() && wave_visible_count != 0) {
+      visible_base = g_root.state->retest.draw_count.add(wave_visible_count);
+      g_root.state->retest.triangle_count.add(wave_triangles);
     }
+    visible_index = WaveReadLaneFirst(visible_base) + wave_visible_slot;
+  } else {
+    if (thread_idx == 0) {
+      s_visible_count.store(0);
+      s_triangle_count.store(0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint wave_visible_base = 0;
+    if (WaveIsFirstLane() && wave_visible_count != 0) {
+      wave_visible_base = s_visible_count.add(wave_visible_count);
+      s_triangle_count.add(wave_triangles);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (thread_idx == 0) {
+      const uint visible_count = s_visible_count.load();
+      if (visible_count != 0) {
+        s_visible_base = g_root.state->retest.draw_count.add(visible_count);
+        g_root.state->retest.triangle_count.add(s_triangle_count.load());
+      }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    visible_index = s_visible_base + WaveReadLaneFirst(wave_visible_base) + wave_visible_slot;
   }
-  GroupMemoryBarrierWithGroupSync();
 
   if (visible) {
-    g_root.visible_draws[s_visible_base + local_slot] = draw;
+    g_root.visible_draws[visible_index] = draw;
   }
 }
