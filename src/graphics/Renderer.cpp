@@ -50,9 +50,34 @@ uint32 calculate_mip_levels(uint32 x, uint32 y) {
 
 constexpr float scene_near_plane = 0.1f;
 
-constexpr auto scene_format = gpu::Format::rgba32_float;
+constexpr auto scene_format = gpu::Format::rgba16_float;
 constexpr auto depth_format = gpu::Format::d32_float;
 constexpr auto display_format = gpu::Format::bgra8_unorm;
+
+float half_to_float(uint16 bits) {
+  const uint32 sign = static_cast<uint32>(bits & 0x8000u) << 16u;
+  const uint32 exp = (bits >> 10u) & 0x1Fu;
+  const uint32 mant = bits & 0x03FFu;
+  uint32 out = 0;
+  if (exp == 0) {
+    if (mant != 0) {
+      uint32 m = mant;
+      uint32 e = 127u - 14u;
+      while ((m & 0x0400u) == 0) {
+        m <<= 1u;
+        --e;
+      }
+      out = sign | (e << 23u) | ((m & 0x03FFu) << 13u);
+    } else {
+      out = sign;
+    }
+  } else if (exp == 31u) {
+    out = sign | 0x7F800000u | (mant << 13u);
+  } else {
+    out = sign | ((exp + (127u - 15u)) << 23u) | (mant << 13u);
+  }
+  return std::bit_cast<float>(out);
+}
 
 std::array<float4, 6> make_frustum_planes(const float4x4& view_projection) {
   const float4& r0 = view_projection.rows[0];
@@ -962,7 +987,8 @@ Renderer::readback_scene(SceneAttachment attachment) const {
   const auto row_components = size_t{extent_.x} * result.channels;
   result.pixels.resize(row_components * extent_.y);
   constexpr uint64 copy_alignment = 256;
-  const uint64 row_bytes = row_components * sizeof(float);
+  const uint64 component_bytes = color ? sizeof(uint16) : sizeof(float);
+  const uint64 row_bytes = row_components * component_bytes;
   const uint64 row_pitch = (row_bytes + copy_alignment - 1) / copy_alignment * copy_alignment;
   const auto staging =
       gpu::create_gpu_heap(device_, row_pitch * extent_.y, gpu::MemoryType::readback);
@@ -985,8 +1011,16 @@ Renderer::readback_scene(SceneAttachment attachment) const {
   gpu::wait_timeline(completion);
 
   for (uint32 row = 0; row < extent_.y; ++row) {
-    std::memcpy(result.pixels.data() + row * row_components, staging.range.cpu + row * row_pitch,
-                row_bytes);
+    float* dst = result.pixels.data() + row * row_components;
+    const auto* src = staging.range.cpu + row * row_pitch;
+    if (color) {
+      const auto* half_row = reinterpret_cast<const uint16*>(src);
+      for (size_t i = 0; i < row_components; ++i) {
+        dst[i] = half_to_float(half_row[i]);
+      }
+    } else {
+      std::memcpy(dst, src, row_bytes);
+    }
   }
   gpu::destroy_gpu_heap(staging);
   return result;
