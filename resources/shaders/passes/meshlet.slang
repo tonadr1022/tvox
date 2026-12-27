@@ -45,8 +45,10 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
   const MeshletGPUData meshlet = mesh.meshlets[meshlet_idx_in_instance];
   const MaterialGPUData material = g_root.materials[mesh.material_id];
 
-  SetMeshOutputCounts(meshlet.vertex_count, meshlet.triangle_count);
-  for (uint vertex_idx = thread_idx; vertex_idx < meshlet.vertex_count;
+  const uint vertex_count = meshlet.packed_counts & 0xFFFFu;
+  const uint triangle_count = meshlet.packed_counts >> 16u;
+  SetMeshOutputCounts(vertex_count, triangle_count);
+  for (uint vertex_idx = thread_idx; vertex_idx < vertex_count;
        vertex_idx += MESHLET2_TASK_GROUP_SIZE) {
     const uint source_vertex_idx = mesh.meshlet_vertices[meshlet.vertex_offset + vertex_idx];
     const Vertex source_vertex = mesh.vertices[source_vertex_idx];
@@ -58,7 +60,7 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
     vertices[vertex_idx] = output_vertex;
   }
 
-  for (uint triangle_idx = thread_idx; triangle_idx < meshlet.triangle_count;
+  for (uint triangle_idx = thread_idx; triangle_idx < triangle_count;
        triangle_idx += MESHLET2_TASK_GROUP_SIZE) {
     const MeshletTriangle tri = mesh.meshlet_triangles[meshlet.triangle_offset + triangle_idx];
     triangles[triangle_idx] = uint3(tri.x, tri.y, tri.z);

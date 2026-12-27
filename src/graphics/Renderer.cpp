@@ -605,7 +605,7 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 
     texture_descriptors_.bind_descriptor_heap(commands);
     gpu::set_sampler_descriptor_heap(commands, sampler_heap_);
-    render_opaque(commands, scratch, frame, view, projection);
+    render_opaque(commands, scratch, frame, camera.position, view, projection);
 
     using gpu::Access;
     using gpu::Stage;
@@ -632,7 +632,8 @@ bool Renderer::render_frame(const CameraInfo& camera) {
 }
 
 void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                             Frame& frame, const float4x4& view, const float4x4& projection) {
+                             Frame& frame, const float3& camera_position, const float4x4& view,
+                             const float4x4& projection) {
   const auto view_proj = projection * view;
   auto& frame_gpu_allocator = buffer_allocators_[frame_index_];
   using gpu::Access;
@@ -713,6 +714,7 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
     FATAL_IF(!root.cpu, "No room for meshlet cull root");
     *root.cpu = {
         .hiz = hiz,
+        .camera_position = float4{camera_position.x, camera_position.y, camera_position.z, 0.f},
         .instances = reinterpret_cast<const InstanceGPUData*>(instance_gpu_data_heap_.range.gpu),
         .meshlet_ranges = meshlet_ranges.range.gpu,
         .meshes = reinterpret_cast<const MeshGPUData*>(mesh_gpu_data_heap_.range.gpu),

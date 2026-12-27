@@ -99,7 +99,8 @@ private:
   };
 
   void render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch, Frame& frame,
-                     const float4x4& view, const float4x4& projection);
+                     const float3& camera_position, const float4x4& view,
+                     const float4x4& projection);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
                           const float4x4& view_projection, const MeshletDraw* draws,
                           const MeshletDrawStats* stats,

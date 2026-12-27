@@ -9,8 +9,8 @@
 struct MeshletGPUData {
   uint32 vertex_offset;
   uint32 triangle_offset;
-  uint32 vertex_count;
-  uint32 triangle_count;
+  uint32 packed_counts;    // low 16 bits: vertex_count, high 16 bits: triangle_count
+  uint32 cone_axis_cutoff; // 4 packed int8 snorm: [axis.x, axis.y, axis.z, cutoff]
   float4 center_radius;
 };
 

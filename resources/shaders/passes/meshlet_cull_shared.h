@@ -36,6 +36,7 @@ struct HiZCullParams {
 struct MeshletCullPassRoot {
   HiZCullParams hiz;
   float4 frustum_planes[6];
+  float4 camera_position;
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshletRange> meshlet_ranges;
   ReadPtr<MeshGPUData> meshes;

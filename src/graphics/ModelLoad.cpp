@@ -183,11 +183,19 @@ load_static_gltf_model(const std::filesystem::path& path) {
           &built_triangles[built_meshlet.triangle_offset], built_meshlet.triangle_count,
           &vertices.front().position.x, vertices.size(), sizeof(Vertex));
 
+      const uint32 packed_counts = (built_meshlet.vertex_count & 0xFFFFu) |
+                                   ((built_meshlet.triangle_count & 0xFFFFu) << 16u);
+      const uint32 packed_cone =
+          static_cast<uint32>(static_cast<uint8_t>(bounds.cone_axis_s8[0])) |
+          (static_cast<uint32>(static_cast<uint8_t>(bounds.cone_axis_s8[1])) << 8u) |
+          (static_cast<uint32>(static_cast<uint8_t>(bounds.cone_axis_s8[2])) << 16u) |
+          (static_cast<uint32>(static_cast<uint8_t>(bounds.cone_cutoff_s8)) << 24u);
+
       model.meshlets.emplace_back(MeshletGPUData{
           .vertex_offset = static_cast<uint32>(model.meshlet_vertices.size()),
           .triangle_offset = static_cast<uint32>(model.meshlet_triangles.size()),
-          .vertex_count = built_meshlet.vertex_count,
-          .triangle_count = built_meshlet.triangle_count,
+          .packed_counts = packed_counts,
+          .cone_axis_cutoff = packed_cone,
           .center_radius = {bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius},
       });
 

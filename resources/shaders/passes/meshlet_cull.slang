@@ -49,6 +49,40 @@ bool is_sphere_in_frustum(float4 sphere) {
   return true;
 }
 
+// Niagara normal-cone backface culling using the world bounding sphere (no cone apex required):
+//   dot(center - camera_position, cone_axis) >= cone_cutoff * length(center - camera_position) + radius
+// Transforms the cone axis by the cofactor matrix of the instance 3x3 linear transform to handle
+// non-uniform scale; mirrored or degenerate transforms (det <= 0) conservatively skip culling.
+bool is_meshlet_cone_culled(InstanceGPUData instance, MeshletGPUData meshlet, float4 sphere) {
+  const int cutoff_s8 = int(meshlet.cone_axis_cutoff) >> 24;
+  if (cutoff_s8 >= 127) {
+    return false;
+  }
+  const float3 local_axis = float3(int(meshlet.cone_axis_cutoff << 24) >> 24,
+                                   int(meshlet.cone_axis_cutoff << 16) >> 24,
+                                   int(meshlet.cone_axis_cutoff << 8) >> 24) /
+                            127.0f;
+  const float cone_cutoff = float(cutoff_s8) / 127.0f;
+
+  const float3 x = mul(instance.transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+  const float3 y = mul(instance.transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
+  const float3 z = mul(instance.transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
+  const float3 cx = cross(y, z);
+  if (dot(x, cx) <= 0.0f) {
+    return false;
+  }
+  const float3 cy = cross(z, x);
+  const float3 cz = cross(x, y);
+  const float3 world_axis_unnorm = cx * local_axis.x + cy * local_axis.y + cz * local_axis.z;
+  const float axis_len_sq = dot(world_axis_unnorm, world_axis_unnorm);
+  if (axis_len_sq <= 1e-12f) {
+    return false;
+  }
+  const float3 cone_axis = world_axis_unnorm * rsqrt(axis_len_sq);
+  const float3 to_center = sphere.xyz - g_root.camera_position.xyz;
+  return dot(to_center, cone_axis) >= cone_cutoff * length(to_center) + sphere.w;
+}
+
 // Conservative screen-space Hi-Z occlusion test for a world-space bounding sphere.
 bool is_sphere_occluded(float4 sphere) {
   if (g_root.hiz.mip_count == 0) {
@@ -164,12 +198,12 @@ void cs_cull_primary(uint thread_idx: SV_GroupIndex, uint2 group: SV_GroupID) {
     const MeshletGPUData meshlet =
         g_root.meshes[instance.mesh_id].meshlets[draw.meshlet_idx_in_instance];
     const float4 sphere = world_bounding_sphere(instance, meshlet);
-    if (is_sphere_in_frustum(sphere)) {
+    if (is_sphere_in_frustum(sphere) && !is_meshlet_cone_culled(instance, meshlet, sphere)) {
       visible = !is_sphere_occluded(sphere);
       deferred = !visible;
       if (visible) {
         local_slot = s_visible_count.add(1u);
-        s_triangle_count.add(meshlet.triangle_count);
+        s_triangle_count.add(meshlet.packed_counts >> 16u);
       } else {
         local_slot = s_deferred_count.add(1u);
       }
@@ -224,7 +258,7 @@ void cs_cull_retest(uint thread_idx: SV_GroupIndex, uint2 group: SV_GroupID) {
     if (!is_sphere_occluded(sphere)) {
       visible = true;
       local_slot = s_visible_count.add(1u);
-      s_triangle_count.add(meshlet.triangle_count);
+      s_triangle_count.add(meshlet.packed_counts >> 16u);
     }
   }
 
