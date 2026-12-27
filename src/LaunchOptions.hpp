@@ -11,6 +11,11 @@
 
 struct LaunchOptions {
   std::optional<uint64_t> frame_limit;
+  uint32_t hiz_max_extent = 1024;
+  bool occlusion_culling = true;
+  bool benchmark = false;
+  std::filesystem::path capture_color_path;
+  std::filesystem::path capture_depth_path;
   std::filesystem::path project_path;
   std::filesystem::path scene_path;
   std::filesystem::path model_path;

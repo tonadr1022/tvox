@@ -9,10 +9,24 @@
 #define MESHLET2_TASK_GROUP_SIZE 32
 #define MESHLET2_MAX_VERTICES 64
 #define MESHLET2_MAX_TRIANGLES 126
+#define MESHLET_GRID_WIDTH 256
+#define MESHLET_DRAW_BATCH_CAPACITY (MESHLET_GRID_WIDTH * 128)
 
 struct MeshletDraw {
   uint32 instance_id;
   uint32 meshlet_idx_in_instance;
+};
+
+struct MeshDispatchArgs {
+  uint32 group_count_x;
+  uint32 group_count_y;
+  uint32 group_count_z;
+  uint32 padding;
+};
+
+struct MeshletDrawStats {
+  Atomic<uint32> draw_count;
+  Atomic<uint32> triangle_count;
 };
 
 // TODO: move this out
@@ -31,4 +45,12 @@ struct Meshlet2PassRoot {
   ReadPtr<MeshletDraw> meshlet_draws;
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshGPUData> meshes;
+  ReadPtr<MeshletDrawStats> stats;
+  uint32 draw_base;
+  uint32 padding;
 };
+
+#ifndef __SLANG__
+static_assert(offsetof(MeshDispatchArgs, group_count_z) == 8);
+static_assert(sizeof(MeshDispatchArgs) == 16);
+#endif

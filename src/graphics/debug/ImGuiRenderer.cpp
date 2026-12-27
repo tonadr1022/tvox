@@ -12,6 +12,7 @@
 #include <imgui.h>
 
 namespace gfx {
+
 std::expected<void, std::string> Renderer::update_imgui_textures() {
   const auto* draw_data = ImGui::GetDrawData();
   if (!draw_data || !draw_data->Textures) {
@@ -34,7 +35,7 @@ std::expected<void, std::string> Renderer::update_imgui_textures() {
     if (data->Format != ImTextureFormat_RGBA32) {
       return std::unexpected("Unsupported ImGui texture format");
     }
-    textures_.reserve_descriptor_slots(1, latest_timeline_pt_.value);
+    texture_descriptors_.reserve_descriptor_slots(1, latest_timeline_pt_.value);
 
     gpu::UploadQueue queue{device_};
     if (!queue.valid()) {
@@ -46,16 +47,13 @@ std::expected<void, std::string> Renderer::update_imgui_textures() {
         {.extent = {static_cast<uint32>(data->Width), static_cast<uint32>(data->Height)},
          .format = gpu::Format::rgba8_unorm,
          .pixels = {data->GetPixels(), static_cast<size_t>(data->GetSizeInBytes())}});
-    if (!replacement) {
-      return std::unexpected(std::move(replacement.error()));
-    }
     batch.wait();
 
     auto& texture = imgui_textures_[data];
     if (texture.native()) {
       textures_.retire(std::move(texture), latest_timeline_pt_.value);
     }
-    texture = std::move(*replacement);
+    texture = std::move(replacement);
     data->SetTexID(static_cast<ImTextureID>(texture.sampled_index().value()) + 1);
     data->SetStatus(ImTextureStatus_OK);
   }

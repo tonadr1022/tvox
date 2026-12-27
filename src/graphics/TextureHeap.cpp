@@ -6,7 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <format>
-#include <memory>
+#include <limits>
 #include <utility>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -15,7 +15,6 @@
 namespace gfx {
 namespace {
 constexpr uint64 placement_page_bytes = 64ull * 1024 * 1024;
-constexpr auto upload_usage = gpu::TextureUsage::sampled | gpu::TextureUsage::transfer_destination;
 
 bool has_usage(gpu::TextureUsage usage, gpu::TextureUsage flag) {
   return (std::to_underlying(usage) & std::to_underlying(flag)) != 0;
@@ -83,23 +82,53 @@ Texture::Page::~Page() {
   gpu::destroy_texture_heap(heap);
 }
 
-Texture::Texture(TextureStore* store, Page* page, gpu::PlacedTexture placement)
-    : store_(store), page_(page), placement_(placement) {
+TextureDescriptor::TextureDescriptor(TextureDescriptorStore& store, uint32 index) noexcept
+    : store_(&store), index_(index) {
+}
+
+TextureDescriptor::~TextureDescriptor() {
+  if (store_) {
+    store_->release_descriptor(index_);
+  }
+}
+
+TextureDescriptor::TextureDescriptor(TextureDescriptor&& other) noexcept
+    : store_(std::exchange(other.store_, nullptr)), index_(other.index_) {
+}
+
+TextureDescriptor& TextureDescriptor::operator=(TextureDescriptor&& other) noexcept {
+  TextureDescriptor previous(std::move(other));
+  std::swap(store_, previous.store_);
+  std::swap(index_, previous.index_);
+  return *this;
+}
+
+std::optional<uint32> TextureDescriptor::index() const {
+  if (store_) {
+    return index_;
+  }
+  return std::nullopt;
+}
+
+Texture::Texture(TextureStore& store, Page& page, gpu::PlacedTexture placement,
+                 const gpu::TextureDesc& desc)
+    : store_(&store), page_(&page), placement_(placement), usage_(desc.usage),
+      mip_levels_(desc.mip_levels), layer_count_(desc.layer_count) {
 }
 
 Texture::~Texture() {
   if (placement_.texture) {
-    store_->release(page_, placement_, binding_, mip_views());
+    sampled_descriptor_ = {};
+    storage_descriptor_ = {};
+    store_->release(page_, placement_);
   }
 }
 
-Texture::Texture(Texture&& other) noexcept {
-  std::swap(store_, other.store_);
-  std::swap(page_, other.page_);
-  std::swap(placement_, other.placement_);
-  std::swap(binding_, other.binding_);
-  std::swap(mip_views_, other.mip_views_);
-  std::swap(mip_view_count_, other.mip_view_count_);
+Texture::Texture(Texture&& other) noexcept
+    : store_(other.store_), page_(other.page_), placement_(std::exchange(other.placement_, {})),
+      usage_(other.usage_), mip_levels_(other.mip_levels_), layer_count_(other.layer_count_),
+      sampled_descriptor_(std::move(other.sampled_descriptor_)),
+      storage_descriptor_(std::move(other.storage_descriptor_)) {
 }
 
 Texture& Texture::operator=(Texture&& other) noexcept {
@@ -107,54 +136,46 @@ Texture& Texture::operator=(Texture&& other) noexcept {
   std::swap(store_, previous.store_);
   std::swap(page_, previous.page_);
   std::swap(placement_, previous.placement_);
-  std::swap(binding_, previous.binding_);
-  std::swap(mip_views_, previous.mip_views_);
-  std::swap(mip_view_count_, previous.mip_view_count_);
+  std::swap(usage_, previous.usage_);
+  std::swap(mip_levels_, previous.mip_levels_);
+  std::swap(layer_count_, previous.layer_count_);
+  std::swap(sampled_descriptor_, previous.sampled_descriptor_);
+  std::swap(storage_descriptor_, previous.storage_descriptor_);
   return *this;
 }
 
-std::optional<uint32> Texture::sampled_index() const {
-  if (binding_ == no_binding) {
-    return std::nullopt;
-  }
-  return binding_;
-}
-
-std::expected<void, std::string> TextureStore::init(gpu::Device* device,
-                                                    gpu::DeleteQueue* delete_queue,
-                                                    gpu::TimelineSemaphore* frame_timeline,
-                                                    uint32 initial_sampled_capacity) {
+bool TextureDescriptorStore::init(gpu::Device* device, gpu::DeleteQueue& delete_queue,
+                                  gpu::TimelineSemaphore* frame_timeline, uint32 initial_capacity) {
   device_ = device;
+  delete_queue_ = &delete_queue;
   frame_timeline_ = frame_timeline;
-  delete_queue_ = delete_queue;
-  reserve_descriptor_slots(initial_sampled_capacity, 0);
 
-  const gpu::TextureDesc desc{.usage = upload_usage};
-  auto image = place(desc);
-  if (!image) {
-    return std::unexpected(std::move(image.error()));
+  // Overwrite retired slots so the backend can release their image views before image destruction.
+  const gpu::TextureDesc desc{};
+  const auto requirements = gpu::get_texture_size_align(device_, desc);
+  fallback_heap_ = gpu::create_texture_heap(device_, requirements.size);
+  if (!fallback_heap_.owner) {
+    return false;
   }
-  gpu::UploadQueue uploads(device, gpu::UploadQueue::alignment, 0, 1);
-  TextureUploadBatch batch(*this, uploads);
-  batch.initialize(*image);
-  constexpr std::array<byte, 4> pixel{0, 0, 0, 255};
-  gpu::upload_texture(uploads, image->native(), desc, {pixel.data(), pixel.size()});
-  batch.wait();
-  fallback_ = std::move(*image);
-  return {};
+  fallback_ = gpu::create_texture(device_, desc, fallback_heap_, 0);
+  if (!fallback_) {
+    gpu::destroy_texture_heap(std::exchange(fallback_heap_, {}));
+    return false;
+  }
+  reserve_descriptor_slots(initial_capacity, 0);
+  return true;
 }
 
-void TextureStore::shutdown() noexcept {
+void TextureDescriptorStore::shutdown() noexcept {
+  ASSERT(free_slots_.size() == occupied_.size());
   gpu::destroy_texture_descriptor_heap(std::exchange(descriptors_, nullptr));
-  fallback_ = {};
-  ASSERT(pages_.empty());
+  gpu::destroy_texture(std::exchange(fallback_, nullptr));
+  gpu::destroy_texture_heap(std::exchange(fallback_heap_, {}));
   occupied_.clear();
   free_slots_.clear();
-  device_ = nullptr;
-  frame_timeline_ = nullptr;
 }
 
-void TextureStore::reserve_descriptor_slots(uint32 additional, uint64 last_frame) {
+void TextureDescriptorStore::reserve_descriptor_slots(uint32 additional, uint64 last_frame) {
   ASSERT(delete_queue_);
   delete_queue_->tick();
   if (free_slots_.size() >= additional) {
@@ -168,10 +189,12 @@ void TextureStore::reserve_descriptor_slots(uint32 additional, uint64 last_frame
     }
   }
   const auto old_capacity = static_cast<uint32>(occupied_.size());
-  const uint32 required = uint64{old_capacity} + additional - free_slots_.size();
+  const uint64 required = uint64{old_capacity} + additional - free_slots_.size();
+  constexpr uint64 max_capacity = std::numeric_limits<uint32>::max();
+  FATAL_IF(required > max_capacity, "Texture descriptor capacity overflow");
   const auto minimum = static_cast<uint32>(required);
-  auto capacity = static_cast<uint32>(
-      std::max(required, std::min<uint32>(2ul * old_capacity, std::numeric_limits<uint32>::max())));
+  auto capacity =
+      static_cast<uint32>(std::max(required, std::min(2 * uint64{old_capacity}, max_capacity)));
   occupied_.reserve(capacity);
   free_slots_.reserve(capacity);
   auto* heap = gpu::create_texture_descriptor_heap(device_, capacity);
@@ -192,7 +215,20 @@ void TextureStore::reserve_descriptor_slots(uint32 additional, uint64 last_frame
   }
 }
 
-std::expected<Texture, std::string> TextureStore::place(const gpu::TextureDesc& desc) {
+void TextureDescriptorStore::bind_descriptor_heap(gpu::CommandBuffer* commands) const {
+  gpu::set_texture_descriptor_heap(commands, descriptors_);
+}
+
+TextureStore::TextureStore(gpu::Device* device, TextureDescriptorStore& descriptors,
+                           gpu::DeleteQueue& delete_queue) noexcept
+    : device_(device), descriptors_(descriptors), delete_queue_(delete_queue) {
+}
+
+void TextureStore::shutdown() noexcept {
+  ASSERT(pages_.empty());
+}
+
+Texture TextureStore::place(const gpu::TextureDesc& desc) {
   const auto alignment = gpu::get_device_caps(device_).texture_heap_alignment;
   const auto requirements = gpu::get_texture_size_align(device_, desc);
   const auto units =
@@ -200,113 +236,117 @@ std::expected<Texture, std::string> TextureStore::place(const gpu::TextureDesc& 
   if (!units || !requirements.align || alignment % requirements.align != 0 ||
       units > std::numeric_limits<uint32>::max() ||
       units > std::numeric_limits<uint64>::max() / alignment) {
-    return std::unexpected(
-        std::format("Unsupported texture placement for {}x{}", desc.extent.x, desc.extent.y));
+    FATAL_IF(true, "Unsupported texture placement for {}x{}", desc.extent.x, desc.extent.y);
   }
   for (auto& page : pages_) {
     if (auto placement = page.allocator.allocate(desc); placement.texture) {
       ++page.live;
-      return Texture(this, &page, placement);
+      return {*this, page, placement, desc};
     }
   }
   const auto page_units = std::max(units, placement_page_bytes / alignment);
   const auto heap = gpu::create_texture_heap(device_, page_units * alignment);
-  if (!heap.owner) {
-    return std::unexpected(
-        std::format("Cannot allocate a {} byte texture heap", page_units * alignment));
-  }
+  FATAL_IF(!heap.owner, "Cannot allocate a {} byte texture heap", page_units * alignment);
   const auto capacity = static_cast<uint32>(
       std::min<uint64>(page_units, gpu::HeapAllocator::maximum_allocation_count));
   const auto page = pages_.emplace(pages_.end(), device_, heap, capacity);
-  if (auto placement = page->allocator.allocate(desc); placement.texture) {
-    ++page->live;
-    return Texture(this, &*page, placement);
-  }
-  pages_.erase(page);
-  return std::unexpected(std::format("Cannot place texture {}x{}", desc.extent.x, desc.extent.y));
+  auto placement = page->allocator.allocate(desc);
+  FATAL_IF(!placement.texture, "Cannot place texture {}x{}", desc.extent.x, desc.extent.y);
+  ++page->live;
+  return Texture{*this, *page, placement, desc};
 }
 
-std::expected<Texture, std::string> TextureStore::create(const gpu::TextureDesc& desc,
-                                                         TextureMipViews mip_views) {
-  const bool sampled = has_usage(desc.usage, gpu::TextureUsage::sampled);
-  const bool single_mip_views = mip_views == TextureMipViews::SampledAndStorage;
-  if (single_mip_views && (!sampled || !has_usage(desc.usage, gpu::TextureUsage::storage))) {
-    return std::unexpected("Per-mip views require sampled and storage texture usage");
-  }
-  const auto required = uint64{sampled} + (single_mip_views ? 2ull * desc.mip_levels : 0);
-  if (free_slots_.size() < required) {
-    return std::unexpected("Texture descriptor heap is full");
-  }
-
+Texture TextureStore::create(const gpu::TextureDesc& desc) {
   auto texture = place(desc);
-  if (!texture) {
-    return texture;
+  if (has_usage(desc.usage, gpu::TextureUsage::sampled)) {
+    auto sampled = descriptors_.create(texture, gpu::TextureDescriptorType::sampled);
+    FATAL_IF(!sampled, "Cannot create sampled descriptor for texture {}x{}", desc.extent.x,
+             desc.extent.y);
+    texture.sampled_descriptor_ = std::move(*sampled);
   }
-  if (single_mip_views) {
-    texture->mip_views_ = std::make_unique<TextureMipView[]>(desc.mip_levels);
-  }
-  if (sampled) {
-    texture->binding_ = allocate_descriptor(texture->native(), gpu::TextureDescriptorType::sampled);
-  }
-  if (single_mip_views) {
-    for (uint32 mip = 0; mip < desc.mip_levels; ++mip) {
-      const gpu::TextureDescriptorDesc view{.base_mip = mip, .mip_count = 1};
-      texture->mip_views_[mip] = {
-          .sampled =
-              allocate_descriptor(texture->native(), gpu::TextureDescriptorType::sampled, view),
-          .storage =
-              allocate_descriptor(texture->native(), gpu::TextureDescriptorType::storage, view),
-      };
-      ++texture->mip_view_count_;
-    }
+  if (has_usage(desc.usage, gpu::TextureUsage::storage)) {
+    auto storage = descriptors_.create(texture, gpu::TextureDescriptorType::storage);
+    FATAL_IF(!storage, "Cannot create storage descriptor for texture {}x{}", desc.extent.x,
+             desc.extent.y);
+    texture.storage_descriptor_ = std::move(*storage);
   }
   return texture;
 }
 
-uint32 TextureStore::allocate_descriptor(const gpu::Texture* texture,
-                                         gpu::TextureDescriptorType type,
-                                         const gpu::TextureDescriptorDesc& view) {
+std::expected<TextureDescriptor, std::string>
+TextureDescriptorStore::create(const Texture& texture, gpu::TextureDescriptorType type,
+                               const gpu::TextureDescriptorDesc& view) {
+  const bool storage = type == gpu::TextureDescriptorType::storage;
+  const auto usage = storage ? gpu::TextureUsage::storage : gpu::TextureUsage::sampled;
+  if (!texture.native() || &texture.store_->descriptors_ != this) {
+    return std::unexpected("Texture does not belong to this descriptor store");
+  }
+  if (!has_usage(texture.usage_, usage)) {
+    return std::unexpected("Texture does not have the requested descriptor usage");
+  }
+  auto subresources = view;
+  if (storage && !subresources.mip_count) {
+    subresources.mip_count = 1;
+  }
+  if (view.base_mip >= texture.mip_levels_ ||
+      subresources.mip_count > texture.mip_levels_ - view.base_mip ||
+      (storage && subresources.mip_count != 1)) {
+    return std::unexpected("Invalid texture descriptor mip range");
+  }
+  if (view.base_layer >= texture.layer_count_ ||
+      view.layer_count > texture.layer_count_ - view.base_layer) {
+    return std::unexpected("Invalid texture descriptor layer range");
+  }
+  if (free_slots_.empty()) {
+    return std::unexpected("Texture descriptor heap is full");
+  }
+
   const auto index = free_slots_.back();
   free_slots_.pop_back();
   occupied_[index] = true;
-  gpu::write_texture_descriptor(descriptors_, index, texture, type, view);
-  return index;
+  gpu::write_texture_descriptor(descriptors_, index, texture.native(), type, subresources);
+  return TextureDescriptor(*this, index);
 }
 
-void TextureStore::bind_descriptor_heap(gpu::CommandBuffer* commands) const {
-  gpu::set_texture_descriptor_heap(commands, descriptors_);
+void TextureDescriptorStore::retire(TextureDescriptor&& descriptor, uint64 last_use) noexcept {
+  if (!descriptor.store_) {
+    return;
+  }
+  ASSERT(descriptor.store_ == this);
+  delete_queue_->defer(last_use,
+                       [this, index = descriptor.index_]() noexcept { release_descriptor(index); });
+  descriptor.store_ = nullptr;
+}
+
+void TextureDescriptorStore::release_descriptor(uint32 index) noexcept {
+  ASSERT(index < occupied_.size() && occupied_[index]);
+  gpu::write_texture_descriptor(descriptors_, index, fallback_,
+                                gpu::TextureDescriptorType::sampled);
+  occupied_[index] = false;
+  free_slots_.push_back(index);
 }
 
 void TextureStore::retire(Texture&& texture, uint64 last_use, gpu::RenderView* view) noexcept {
   ASSERT(texture.store_ == this && texture.native());
-  delete_queue_->defer(
-      last_use, [this, page = texture.page_, placement = texture.placement_,
-                 binding = texture.binding_, mip_views = texture.mip_views_.release(),
-                 mip_view_count = std::exchange(texture.mip_view_count_, 0u), view]() noexcept {
-        gpu::destroy_render_view(view);
-        const std::unique_ptr<TextureMipView[]> views(mip_views);
-        release(page, placement, binding, {views.get(), mip_view_count});
-      });
+  const auto sampled = texture.sampled_descriptor_.index();
+  const auto storage = texture.storage_descriptor_.index();
+  delete_queue_.defer(last_use, [this, page = texture.page_, placement = texture.placement_,
+                                 sampled, storage, view]() noexcept {
+    gpu::destroy_render_view(view);
+    if (sampled) {
+      descriptors_.release_descriptor(*sampled);
+    }
+    if (storage) {
+      descriptors_.release_descriptor(*storage);
+    }
+    release(page, placement);
+  });
   texture.placement_ = {};
-  texture.binding_ = Texture::no_binding;
+  texture.sampled_descriptor_.store_ = nullptr;
+  texture.storage_descriptor_.store_ = nullptr;
 }
 
-void TextureStore::release_descriptor(uint32 binding) noexcept {
-  gpu::write_texture_descriptor(descriptors_, binding, fallback_.native(),
-                                gpu::TextureDescriptorType::sampled);
-  occupied_[binding] = false;
-  free_slots_.push_back(binding);
-}
-
-void TextureStore::release(Texture::Page* page, gpu::PlacedTexture placement, uint32 binding,
-                           std::span<const TextureMipView> mip_views) noexcept {
-  if (binding != Texture::no_binding) {
-    release_descriptor(binding);
-  }
-  for (const auto& view : mip_views) {
-    release_descriptor(view.sampled);
-    release_descriptor(view.storage);
-  }
+void TextureStore::release(Texture::Page* page, gpu::PlacedTexture placement) noexcept {
   page->allocator.free(placement);
   if (--page->live == 0) {
     pages_.remove_if([page](const Texture::Page& candidate) { return &candidate == page; });
@@ -346,39 +386,33 @@ void TextureUploadBatch::wait() noexcept {
   }
 }
 
-std::expected<Texture, std::string> TextureUploadBatch::upload(ImageView image,
-                                                               MipGeneration mipmaps) {
+Texture TextureUploadBatch::upload(ImageView image, MipGeneration mipmaps) {
   const auto format = gpu::get_texture_format_info(image.format);
-  if (!image.extent.x || !image.extent.y || !format.bytes_per_block ||
-      (format.depth && format.stencil) || format.bytes_per_block > uploads_.stats().capacity) {
-    return std::unexpected("Invalid or unsupported texture upload extent or format");
-  }
+  FATAL_IF(!image.extent.x || !image.extent.y || !format.bytes_per_block ||
+               (format.depth && format.stencil) ||
+               format.bytes_per_block > uploads_.stats().capacity,
+           "Invalid or unsupported texture upload extent or format");
   const auto max_levels = std::bit_width(std::max(image.extent.x, image.extent.y));
-  if (image.additional_mips.size() >= static_cast<size_t>(max_levels)) {
-    return std::unexpected("Too many texture mip levels for the image extent");
-  }
-  if (!has_level_bytes(image.pixels, image.extent, format)) {
-    return std::unexpected("Texture level zero has the wrong byte count");
-  }
+  FATAL_IF(image.additional_mips.size() >= static_cast<size_t>(max_levels),
+           ("Too many texture mip levels for the image extent"));
+  FATAL_IF(!has_level_bytes(image.pixels, image.extent, format),
+           "Texture level zero has the wrong byte count");
 
   auto extent = image.extent;
   for (const auto level : image.additional_mips) {
     extent = next_mip_extent(extent);
-    if (!has_level_bytes(level, extent, format)) {
-      return std::unexpected("A supplied texture mip has the wrong byte count");
-    }
+    FATAL_IF(!has_level_bytes(level, extent, format),
+             "A supplied texture mip has the wrong byte count");
   }
 
   std::vector<std::vector<byte>> generated;
   std::vector<gpu::ByteSpan> levels{image.pixels};
   if (mipmaps == MipGeneration::FullChain) {
-    if (!image.additional_mips.empty()) {
-      return std::unexpected("Mip generation requires only level zero");
-    }
-    if (image.format != gpu::Format::r8_unorm && image.format != gpu::Format::rgba8_unorm &&
-        image.format != gpu::Format::rgba8_srgb) {
-      return std::unexpected("CPU mip generation requires R8 UNORM, RGBA8 UNORM, or RGBA8 sRGB");
-    }
+    FATAL_IF(!image.additional_mips.empty(),
+             "Cannot generate mipmaps when additional mips are supplied");
+    FATAL_IF(image.format != gpu::Format::r8_unorm && image.format != gpu::Format::rgba8_unorm &&
+                 image.format != gpu::Format::rgba8_srgb,
+             "CPU mip generation requires R8 UNORM, RGBA8 UNORM, or RGBA8 sRGB");
     generated.reserve(max_levels - 1);
     levels.reserve(max_levels);
     for (uint32 mip = 1; mip < max_levels; ++mip) {
@@ -394,14 +428,12 @@ std::expected<Texture, std::string> TextureUploadBatch::upload(ImageView image,
   const gpu::TextureDesc desc{.extent = {image.extent.x, image.extent.y, 1},
                               .mip_levels = static_cast<uint32>(levels.size()),
                               .format = image.format,
-                              .usage = upload_usage};
+                              .usage = gpu::TextureUsage::sampled |
+                                       gpu::TextureUsage::transfer_destination};
   auto texture = store_.create(desc);
-  if (!texture) {
-    return texture;
-  }
-  initialize(*texture);
+  initialize(texture);
   for (uint32 mip = 0; mip < desc.mip_levels; ++mip) {
-    gpu::upload_texture(uploads_, texture->native(), desc, levels[mip], {.mip_level = mip});
+    gpu::upload_texture(uploads_, texture.native(), desc, levels[mip], {.mip_level = mip});
   }
   return texture;
 }
@@ -443,13 +475,10 @@ std::expected<Texture, std::string> TextureUploadBatch::upload(const std::filesy
   if (static_cast<size_t>(height) > std::numeric_limits<size_t>::max() / row_bytes) {
     return std::unexpected(std::format("{}: decoded image is too large", filename));
   }
-  auto texture = upload({.extent = {static_cast<uint32>(width), static_cast<uint32>(height)},
-                         .format = options.format,
-                         .pixels = {pixels.get(), row_bytes * static_cast<size_t>(height)}},
-                        options.mipmaps);
-  if (!texture) {
-    return std::unexpected(std::format("{}: {}", filename, texture.error()));
-  }
-  return texture;
+  return upload({.extent = {static_cast<uint32>(width), static_cast<uint32>(height)},
+                 .format = options.format,
+                 .pixels = {pixels.get(), row_bytes * static_cast<size_t>(height)}},
+                options.mipmaps);
 }
+
 } // namespace gfx

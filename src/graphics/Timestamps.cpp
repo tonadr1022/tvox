@@ -51,11 +51,17 @@ std::span<TimestampManager::ReadResult> TimestampManager::read_and_clear(gpu::De
 }
 
 ScopedTimestampRecorder::ScopedTimestampRecorder(TimestampManager& manager,
-                                                 gpu::CommandBuffer* commands, std::string name)
-    : manager_(manager), commands_(commands), name_(std::move(name)) {
-  manager_.write_timestamp_begin(commands_, name_);
+                                                 gpu::CommandBuffer* commands, std::string name,
+                                                 TimestampManager::Scope scope)
+    : manager_(manager), commands_(commands), name_(std::move(name)),
+      enabled_(manager.is_enabled(scope)) {
+  if (enabled_) {
+    manager_.write_timestamp_begin(commands_, name_);
+  }
 }
 ScopedTimestampRecorder::~ScopedTimestampRecorder() {
-  manager_.write_timestamp_end(commands_, name_);
+  if (enabled_) {
+    manager_.write_timestamp_end(commands_, name_);
+  }
 }
 } // namespace gfx

@@ -5,12 +5,7 @@
       "label": "Build and run scene",
       "type": "process",
       "command": "${workspaceFolder}/build_run.sh",
-      "args": [
-        "--project",
-        "${workspaceFolder}/resources",
-        "--scene",
-        "scene.toml"
-      ],
+      "args": ["--project", "${workspaceFolder}/resources"],
       "options": {
         "cwd": "${workspaceFolder}",
         "env": {
