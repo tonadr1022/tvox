@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <string>
 
 namespace gfx {
@@ -30,6 +31,11 @@ public:
   struct InitInfo {
     float3 position;
     std::optional<size_t> max_frames;
+    uint32 hiz_max_extent;
+    bool occlusion_culling;
+    bool benchmark;
+    std::filesystem::path capture_color_path;
+    std::filesystem::path capture_depth_path;
     SDL_Window* window;
   };
 
@@ -49,7 +55,7 @@ public:
   }
 
   [[nodiscard]]
-  std::expected<void, std::string> load_scene();
+  std::expected<void, std::string> load_scene(const std::filesystem::path& path);
   SDL_AppResult process_event(SDL_Event& event);
   SDL_AppResult process_frame();
   void on_imgui() const;
@@ -70,13 +76,16 @@ private:
   scoped_ptr<gfx::Renderer> renderer_;
   scoped_ptr<scene::SceneManager> scene_mgr_;
 
+  bool benchmark_{};
   bool mouse_look_{};
   uint8_t mouse_look_button_{};
-  float yaw_{-90.f};
-  float pitch_{-8.f};
+  float yaw_{180.f};
+  float pitch_{};
   size_t rendered_frames_{};
   float3 position_{};
   std::chrono::time_point<std::chrono::steady_clock> previous_frame_ =
       std::chrono::steady_clock::now();
   std::optional<size_t> max_frames_;
+  std::filesystem::path capture_color_path_;
+  std::filesystem::path capture_depth_path_;
 };

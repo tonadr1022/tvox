@@ -4,6 +4,7 @@
 
 #include "core/FileIo.hpp"
 
+#include <bit>
 #include <charconv>
 #include <string_view>
 #include <system_error>
@@ -15,10 +16,36 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
     constexpr std::string_view option{"--frames"};
     std::string_view value;
 
-    if (arg == "--project" || arg == "--scene" || arg == "--model") {
-      auto& path = arg == "--project" ? options.project_path
-                   : arg == "--scene" ? options.scene_path
-                                      : options.model_path;
+    if (arg == "--benchmark") {
+      options.benchmark = true;
+      continue;
+    }
+    if (arg == "--no-hiz") {
+      options.occlusion_culling = false;
+      continue;
+    }
+    if (arg == "--hiz-size") {
+      if (++i == argc) {
+        return std::unexpected{"--hiz-size requires a power of two up to 4096"};
+      }
+      const std::string_view size{argv[i]};
+      uint32_t extent{};
+      const auto [end, error] = std::from_chars(size.data(), size.data() + size.size(), extent);
+      if (error != std::errc{} || end != size.end() || !std::has_single_bit(extent) ||
+          extent > 4096) {
+        return std::unexpected{"--hiz-size requires a power of two up to 4096"};
+      }
+      options.hiz_max_extent = extent;
+      continue;
+    }
+
+    if (arg == "--project" || arg == "--scene" || arg == "--model" || arg == "--capture-color" ||
+        arg == "--capture-depth") {
+      auto& path = arg == "--project"         ? options.project_path
+                   : arg == "--scene"         ? options.scene_path
+                   : arg == "--model"         ? options.model_path
+                   : arg == "--capture-color" ? options.capture_color_path
+                                              : options.capture_depth_path;
       ++i;
       if (i == argc || !path.empty() || !*argv[i] || std::string_view(argv[i]).starts_with("--")) {
         return std::unexpected{std::string{arg} + " requires one path"};
@@ -35,8 +62,9 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
     } else if (arg.starts_with("--frames=")) {
       value = arg.substr(option.size() + 1);
     } else {
-      return std::unexpected{
-          "usage: tvox [--project directory] [--scene path | --model path] [--frames count]"};
+      return std::unexpected{"usage: tvox [--project directory] [--scene path | --model path] "
+                             "[--frames count] [--hiz-size extent] [--no-hiz] [--benchmark] "
+                             "[--capture-color path] [--capture-depth path]"};
     }
 
     uint64_t frames{};
@@ -51,6 +79,10 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
   }
   if (!options.scene_path.empty() && !options.model_path.empty()) {
     return std::unexpected{"--scene and --model are mutually exclusive"};
+  }
+  if ((!options.capture_color_path.empty() || !options.capture_depth_path.empty()) &&
+      !options.frame_limit) {
+    return std::unexpected{"Capturing scene attachments requires --frames"};
   }
   return options;
 }

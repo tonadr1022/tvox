@@ -11,7 +11,16 @@ namespace gfx {
 
 class TimestampManager {
 public:
+  enum class Scope { Frame, Pass };
+
   TimestampManager();
+
+  void set_pass_timing_enabled(bool enabled) {
+    pass_timing_enabled_ = enabled;
+  }
+  bool is_enabled(Scope scope) const {
+    return scope == Scope::Frame || pass_timing_enabled_;
+  }
 
   void write_timestamp_begin(gpu::CommandBuffer* commands, const std::string& name);
 
@@ -27,6 +36,7 @@ public:
   std::span<ReadResult> read_and_clear(gpu::Device* device, gpu::CommandPool* pool);
 
 private:
+  bool pass_timing_enabled_{true};
   std::vector<uint64_t> timestamps_;
   size_t curr_timestamp_idx_{};
 
@@ -48,8 +58,8 @@ struct TimestampStatCache {
 
 class ScopedTimestampRecorder {
 public:
-  ScopedTimestampRecorder(TimestampManager& manager, gpu::CommandBuffer* commands,
-                          std::string name);
+  ScopedTimestampRecorder(TimestampManager& manager, gpu::CommandBuffer* commands, std::string name,
+                          TimestampManager::Scope scope = TimestampManager::Scope::Pass);
 
   ~ScopedTimestampRecorder();
 
@@ -57,6 +67,7 @@ private:
   TimestampManager& manager_;
   gpu::CommandBuffer* commands_;
   std::string name_;
+  bool enabled_;
 };
 
 #define TVOX_CONCAT_IMPL(a, b) a##b

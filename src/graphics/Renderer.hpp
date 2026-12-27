@@ -23,7 +23,13 @@ namespace gfx {
 
 class Renderer {
 public:
-  explicit Renderer(gpu::Device* device);
+  struct Options {
+    uint32 hiz_max_extent = 1024;
+    bool occlusion_culling = true;
+    bool benchmark = false;
+  };
+
+  explicit Renderer(gpu::Device* device, Options options);
 
   Renderer(const Renderer&) = delete;
   Renderer& operator=(const Renderer&) = delete;
@@ -45,12 +51,25 @@ public:
   bool render_frame(const CameraInfo& camera);
   void on_imgui() const;
 
+  enum class SceneAttachment { Color, Depth };
+
+  struct SceneReadback {
+    gpu::uint32x2 extent;
+    uint32 channels;
+    std::vector<float> pixels;
+  };
+
+  // Synchronously capture the last rendered scene attachment before post-processing and UI.
+  std::expected<SceneReadback, std::string> readback_scene(SceneAttachment attachment) const;
+
 private:
   using MaterialHandle = gpu::HeapAllocation<MaterialGPUData>;
 
   struct Frame {
     gpu::CommandPool* pool{};
     gpu::GpuHeap scratch{};
+    gpu::GpuHeap culling_readback{};
+    bool has_culling_stats{};
     gpu::TimelinePoint completion{};
 
     TimestampManager timestamps;
@@ -78,22 +97,29 @@ private:
     uint32 meshlet_range_max_count;
   };
 
+  void render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch, Frame& frame,
+                     const float4x4& view, const float4x4& projection);
   void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                          const float4x4& view_projection,
-                          gpu::GpuCpuRange<MeshDispatchParams> draw_buf,
-                          gpu::GpuCpuRange<MeshletDraw> meshlet_draws) const;
+                          const float4x4& view_projection, const MeshletDraw* draws,
+                          const MeshletDrawStats* stats,
+                          gpu::GpuCpuRange<MeshDispatchArgs> draw_args, uint32 batch_count) const;
   std::expected<void, std::string> update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
+  void collect_frame_stats(Frame& frame);
+  void build_depth_pyramid(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch);
+  HiZCullParams make_hiz_cull_params(const float4x4& view, const float4x4& projection) const;
 
   enum class Pipeline : size_t {
     Forward,
     DepthReduce,
     InstanceCull,
     InstanceCullPrep,
-    MeshletCull,
+    MeshletCullPrimary,
+    MeshletCullRetest,
     MeshletCullPrep,
+    MeshletCullFinalize,
     PostProcess,
     ImGui,
     Count
@@ -110,13 +136,15 @@ private:
   void rebuild_mesh_gpu_datas_if_dirty();
 
   gpu::Device* device_{};
+  Options options_;
   Pipelines pipelines_{};
   static constexpr size_t frames_in_flight = 2;
   std::array<Frame, frames_in_flight> frames_{};
   size_t frame_index_{};
   gpu::TimelinePoint latest_timeline_pt_{};
-  TextureStore textures_;
   gpu::DeleteQueue delete_queue_;
+  TextureDescriptorStore texture_descriptors_;
+  TextureStore textures_;
 
   // TODO: just merge all these into 1? it's all the same lowkey. just need alignment
   BufferAllocator vertex_allocator_{device_};
@@ -154,15 +182,23 @@ private:
   std::unordered_map<ImTextureData*, Texture> imgui_textures_;
   Texture color_;
   Texture depth_;
-  Texture last_frame_depth_;
   gpu::SamplerDescriptorHeap* sampler_heap_{};
   gpu::uint32x2 extent_{};
   gpu::RenderView* color_view_{};
   gpu::RenderView* depth_view_{};
-  gpu::RenderView* last_frame_depth_view_{};
-  bool depth_history_valid_{};
+  HiZCullParams previous_hiz_{};
 
-  Texture depth_pyramid_;
+  struct DepthPyramid {
+    struct Mip {
+      TextureDescriptor source;
+      TextureDescriptor destination;
+    };
+
+    Texture texture;
+    gpu::uint32x2 extent{};
+    std::vector<Mip> mips;
+  };
+  std::unique_ptr<DepthPyramid> depth_pyramid_;
 
   struct MaterialMgr {
     using MaterialT = MaterialGPUData;
@@ -205,6 +241,8 @@ private:
 
   TimestampStatCache timestamp_stats_;
   struct Stats {
+    uint32 primary_triangles{};
+    uint32 retest_triangles{};
   } stats_;
 
   gpu::PSO* get_pipeline(Pipeline id) const {

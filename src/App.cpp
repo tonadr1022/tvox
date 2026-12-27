@@ -15,24 +15,58 @@
 #include "systems/Systems.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <numbers>
 #include <optional>
+
+namespace {
+
+bool capture_scene(gfx::Renderer& renderer, gfx::Renderer::SceneAttachment attachment,
+                   const std::filesystem::path& path) {
+  auto image = renderer.readback_scene(attachment);
+  if (!image) {
+    LERROR("{}", image.error());
+    return false;
+  }
+
+  // Portable float maps store rows bottom-up. Color files omit the alpha channel.
+  const uint32 output_channels = image->channels == 4 ? 3 : 1;
+  std::ofstream output(path, std::ios::binary);
+  output << (output_channels == 3 ? "PF\n" : "Pf\n") << image->extent.x << ' ' << image->extent.y
+         << '\n'
+         << (std::endian::native == std::endian::little ? "-1.0\n" : "1.0\n");
+  for (uint32 y = image->extent.y; y > 0; --y) {
+    const auto* row = image->pixels.data() + size_t{y - 1} * image->extent.x * image->channels;
+    for (uint32 x = 0; x < image->extent.x; ++x) {
+      output.write(reinterpret_cast<const char*>(row + x * image->channels),
+                   output_channels * sizeof(float));
+    }
+  }
+  output.close();
+  if (!output) {
+    LERROR("Cannot write scene attachment to {}", path.string());
+  }
+  return static_cast<bool>(output);
+}
+
+} // namespace
 
 scoped_ptr<App> App::instance;
 
 // TODO: camera position is for sponza. make this config/persist
 App::App(const InitInfo& info)
-    : window_(info.window), position_({7.5, 1.5, -.25f}), max_frames_(info.max_frames) {
+    : window_(info.window), benchmark_(info.benchmark), position_(info.position),
+      max_frames_(info.max_frames), capture_color_path_(info.capture_color_path),
+      capture_depth_path_(info.capture_depth_path) {
 
   asset_mgr_ = make_scoped<AssetManager>(
       AssetManager::InitInfo{.asset_dir = std::filesystem::current_path() / "resources/test"});
   scene_mgr_ = make_scoped<scene::SceneManager>();
 
   imgui_ui_.init(window_);
-  yaw_ = 180.f;
-  pitch_ = -0.f;
 
   view_ = SDL_Metal_CreateView(window_);
   FATAL_IF(!view_, "Cannot create SDL Metal view: {}", SDL_GetError());
@@ -42,7 +76,11 @@ App::App(const InitInfo& info)
   FATAL_IF(!device_init_result.device, "NoGraphicsAPI device creation failed ({})",
            static_cast<int>(device_init_result.error));
   device_ = device_init_result.device;
-  renderer_ = make_scoped<gfx::Renderer>(device_);
+  renderer_ = make_scoped<gfx::Renderer>(device_, gfx::Renderer::Options{
+                                                      .hiz_max_extent = info.hiz_max_extent,
+                                                      .occlusion_culling = info.occlusion_culling,
+                                                      .benchmark = info.benchmark,
+                                                  });
 }
 
 void App::init(const InitInfo& info) {
@@ -55,12 +93,29 @@ void App::shutdown() {
   instance.reset();
 }
 
-std::expected<void, std::string> App::load_scene() {
-  scene_mgr_->load_scene("resources/test/scene.yaml");
+std::expected<void, std::string> App::load_scene(const std::filesystem::path& path) {
+  const auto* scene = scene_mgr_->load_scene(path);
+  if (!scene) {
+    return std::unexpected{"Cannot load scene " + path.string()};
+  }
+  if (scene->camera) {
+    position_ = scene->camera->position;
+    const auto direction = scene->camera->target - position_;
+    if (!(math::length(direction) > 0.f)) {
+      return std::unexpected{"Scene camera position and target must differ"};
+    }
+    const auto forward = math::normalize(direction);
+    constexpr float degrees = 180.f / std::numbers::pi_v<float>;
+    yaw_ = degrees * std::atan2(forward.z, forward.x);
+    pitch_ = std::clamp(degrees * std::asin(std::clamp(forward.y, -1.f, 1.f)), -89.f, 89.f);
+  }
   return {};
 }
 
 SDL_AppResult App::process_event(SDL_Event& event) {
+  if (benchmark_) {
+    return SDL_APP_CONTINUE;
+  }
   imgui_ui_.process_event(event);
   switch (event.type) {
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -112,7 +167,7 @@ SDL_AppResult App::process_frame() {
                        std::sin(yaw_radians) * std::cos(pitch_radians)};
   const float3 right = math::normalize(math::cross(forward, float3{0, 1, 0}));
   float3 offset{};
-  if (!imgui_ui_.wants_keyboard()) {
+  if (!benchmark_ && !imgui_ui_.wants_keyboard()) {
     const bool* keys = SDL_GetKeyboardState(nullptr);
     if (keys[SDL_SCANCODE_W]) {
       offset += forward;
@@ -138,27 +193,29 @@ SDL_AppResult App::process_frame() {
     position_ += math::normalize(offset) * (5.f * delta_time);
   }
 
-  ImGuiStyle& style = ImGui::GetStyle();
-  const bool cmd_or_ctrl = ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl;
+  if (!benchmark_) {
+    ImGuiStyle& style = ImGui::GetStyle();
+    const bool cmd_or_ctrl = ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl;
 
-  if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Equal)) {
-    style.FontSizeBase = std::min(style.FontSizeBase + 2.0f, 48.0f);
-  }
-  if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Minus)) {
-    style.FontSizeBase = std::max(style.FontSizeBase - 2.0f, 10.0f);
-  }
-  if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_0)) {
-    style.FontSizeBase = 16.0f;
-  }
+    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Equal)) {
+      style.FontSizeBase = std::min(style.FontSizeBase + 2.0f, 48.0f);
+    }
+    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_Minus)) {
+      style.FontSizeBase = std::max(style.FontSizeBase - 2.0f, 10.0f);
+    }
+    if (cmd_or_ctrl && ImGui::IsKeyPressed(ImGuiKey_0)) {
+      style.FontSizeBase = 16.0f;
+    }
 
-  Logger::get_imgui_sink().draw("Console");
+    Logger::get_imgui_sink().draw("Console");
 
-  ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
-  if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    renderer_->on_imgui();
-    on_imgui();
+    ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("TVox", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      renderer_->on_imgui();
+      on_imgui();
+    }
+    ImGui::End();
   }
-  ImGui::End();
 
   imgui_ui_.end_frame();
 
@@ -168,8 +225,18 @@ SDL_AppResult App::process_frame() {
     SDL_Delay(10);
   }
 
-  bool should_continue = !max_frames_ || rendered_frames_ < *max_frames_;
-  return should_continue ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
+  if (!max_frames_ || rendered_frames_ < *max_frames_) {
+    return SDL_APP_CONTINUE;
+  }
+  if (!capture_color_path_.empty() &&
+      !capture_scene(*renderer_, gfx::Renderer::SceneAttachment::Color, capture_color_path_)) {
+    return SDL_APP_FAILURE;
+  }
+  if (!capture_depth_path_.empty() &&
+      !capture_scene(*renderer_, gfx::Renderer::SceneAttachment::Depth, capture_depth_path_)) {
+    return SDL_APP_FAILURE;
+  }
+  return SDL_APP_SUCCESS;
 }
 
 void App::on_imgui() const {

@@ -3,6 +3,7 @@
 #include "Asset.hpp"
 #include "core/Logger.hpp"
 #include "yaml-cpp/yaml.h"
+#include <array>
 #include <cstddef>
 #include <format>
 #include <utility>
@@ -53,6 +54,13 @@ Scene* SceneManager::load_scene(const std::filesystem::path& scene_path) {
     YAML::Node root_node = YAML::LoadFile(scene_path.string());
     FATAL_IF(root_node["schemaVersion"].as<int>() != 1, "Unsupported scene schema version");
 
+    if (const auto camera = root_node["camera"]) {
+      const auto position = camera["position"].as<std::array<float, 3>>();
+      const auto target = camera["target"].as<std::array<float, 3>>();
+      scene.camera = SceneCamera{.position = {position[0], position[1], position[2]},
+                                 .target = {target[0], target[1], target[2]}};
+    }
+
     for (YAML::Node entity_node : root_node["entities"]) {
       auto entity = scene.create_entity();
       const auto& component_loaders = get_component_loaders();
@@ -71,8 +79,7 @@ Scene* SceneManager::load_scene(const std::filesystem::path& scene_path) {
     return nullptr;
   }
 
-  scenes_.emplace(scene_path.string(), std::move(scene));
-  return nullptr;
+  return &scenes_.emplace(scene_path.string(), std::move(scene)).first->second;
 }
 
 } // namespace scene

@@ -9,20 +9,40 @@ struct MeshletRange {
   uint32 pad;
 };
 
-struct MeshDispatchParams {
-  Atomic<uint32> group_count_x;
-  uint32 group_count_y;
-  uint32 group_count_z;
-  uint32 pad;
+struct MeshletCullState {
+  MeshletDrawStats primary;
+  MeshletDrawStats retest;
+  uint32 retest_groups_x;
+  uint32 retest_groups_y;
+  uint32 retest_groups_z;
+  Atomic<uint32> deferred_count;
+  uint32 primary_range_count;
+  uint32 padding[3];
+};
+
+struct HiZCullParams {
+  float4x4 view;
+  float4 perspective; // Projection scale (x, y) and the two clip-space Z coefficients.
+  uint2 extent;
+  uint32 mip_count;
+  uint32 texture_index;
+  float near_plane;
+  uint32 padding;
+  float2 uv_scale;
 };
 
 struct MeshletCullPassRoot {
-  float4x4 view_proj;
+  HiZCullParams hiz;
   float4 frustum_planes[6];
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshletRange> meshlet_ranges;
   ReadPtr<MeshGPUData> meshes;
-  MeshletDraw* output_meshlet_draws;
-  MeshDispatchParams* meshlet_draw_dispatch_params;
-  uint32* pad;
+  MeshletDraw* visible_draws;
+  MeshletDraw* deferred_draws;
+  MeshletCullState* state;
 };
+
+#ifndef __SLANG__
+static_assert(offsetof(MeshletCullState, retest_groups_x) == 16);
+static_assert(sizeof(MeshletCullState) == 48);
+#endif

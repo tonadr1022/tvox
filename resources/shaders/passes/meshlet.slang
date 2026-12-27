@@ -2,7 +2,7 @@
 #include "NoGraphicsAPI/shader.slang"
 #include "material.slang"
 
-GPU_ROOT(Meshlet2PassRoot, g_root)
+GPU_ROOT(Meshlet2PassRoot, g_root);
 
 struct MeshletPOut {
   nointerpolation uint32 material_idx : TEXCOORD2;
@@ -29,11 +29,16 @@ mesh shader needs to be given a cmd, not a meshlet range.
 [shader("mesh")]
 // TODO: figure this out
 [numthreads(32, 1, 1)]
-void mesh_main(uint thread_idx: SV_GroupThreadID, uint group_idx: SV_GroupID,
+void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
                out vertices MeshletVOut vertices[MESHLET2_MAX_VERTICES],
                out indices uint3 triangles[MESHLET2_MAX_TRIANGLES],
                out primitives MeshletPOut primitives[MESHLET2_MAX_TRIANGLES]) {
-  const MeshletDraw meshlet_draw = g_root.meshlet_draws[group_idx];
+  const uint draw_index = g_root.draw_base + group.y * MESHLET_GRID_WIDTH + group.x;
+  if (draw_index >= g_root.stats->draw_count.load()) {
+    SetMeshOutputCounts(0, 0);
+    return;
+  }
+  const MeshletDraw meshlet_draw = g_root.meshlet_draws[draw_index];
   const uint32 meshlet_idx_in_instance = meshlet_draw.meshlet_idx_in_instance;
   const InstanceGPUData instance = g_root.instances[meshlet_draw.instance_id];
   const MeshGPUData mesh = g_root.meshes[instance.mesh_id];

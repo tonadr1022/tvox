@@ -5,6 +5,7 @@
 #include <NoGraphicsAPIUtility/shader_types.h>
 #include <entt/entt.hpp>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -33,8 +34,15 @@ struct RenderInstanceComponent {
   RenderInstanceHandle handle;
 };
 
+struct SceneCamera {
+  float3 position;
+  float3 target;
+};
+
 class Scene {
 public:
+  std::optional<SceneCamera> camera;
+
   entt::registry& registry() {
     return registry_;
   }

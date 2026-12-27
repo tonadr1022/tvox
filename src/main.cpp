@@ -45,10 +45,22 @@ SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** arg
     return SDL_APP_FAILURE;
   }
 
-  const auto camera_position = options->model_path.empty() ? float3{0, 0.6f, 4} : float3{0, 2, 0};
+  const auto camera_position =
+      options->model_path.empty() ? float3{7.5f, 1.5f, -0.25f} : float3{0, 2, 0};
   App::init(App::InitInfo{
-      .position = camera_position, .max_frames = options->frame_limit, .window = g_window});
-  if (const auto result = App::get().load_scene(); !result) {
+      .position = camera_position,
+      .max_frames = options->frame_limit,
+      .hiz_max_extent = options->hiz_max_extent,
+      .occlusion_culling = options->occlusion_culling,
+      .benchmark = options->benchmark,
+      .capture_color_path = options->capture_color_path,
+      .capture_depth_path = options->capture_depth_path,
+      .window = g_window,
+  });
+  const auto scene_path = options->scene_path.empty()
+                              ? std::filesystem::path{"resources/test/scene.yaml"}
+                              : options->project_path / options->scene_path;
+  if (const auto result = App::get().load_scene(scene_path); !result) {
     std::cerr << result.error() << '\n';
     return SDL_APP_FAILURE;
   }
