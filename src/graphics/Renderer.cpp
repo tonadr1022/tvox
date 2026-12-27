@@ -90,7 +90,7 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
   };
 
   const auto depth_reduce = shaders.load("depth_reduce:cs_main", ShaderStage::Compute,
-                                         {DEPTH_REDUCE_GROUP_SIZE_X, DEPTH_REDUCE_GROUP_SIZE_Y, 1});
+                                         {DEPTH_REDUCE_GROUP_SIZE * DEPTH_REDUCE_GROUP_SIZE, 1, 1});
   store(Pipeline::DepthReduce, "DepthReduce",
         gpu::create_compute_pso(device_, depth_reduce.stage()));
 
@@ -793,10 +793,13 @@ void Renderer::collect_frame_stats(Frame& frame) {
 
 HiZCullParams Renderer::make_hiz_cull_params(const float4x4& view,
                                              const float4x4& projection) const {
+  // The viewport [0, W) x [0, H) maps onto [0, W/2) x [0, H/2) inside the padded POT pyramid,
+  // so screen UVs in [0, 1] scale by (W / (2 * pyramid.x), H / (2 * pyramid.y)).
   return {
       .view = view,
       .perspective = {projection[0][0], projection[1][1], projection[2][2], projection[2][3]},
       .extent = {depth_pyramid_->extent.x, depth_pyramid_->extent.y},
+      .active_extent = {std::max(1u, (extent_.x + 1u) / 2u), std::max(1u, (extent_.y + 1u) / 2u)},
       .mip_count = static_cast<uint32>(depth_pyramid_->mips.size()),
       .texture_index = depth_pyramid_->texture.sampled_index().value(),
       .near_plane = scene_near_plane,
@@ -813,34 +816,64 @@ void Renderer::build_depth_pyramid(gpu::CommandBuffer* commands, gpu::BumpAlloca
                Access::depth_stencil_write | Access::shader_read | Access::shader_write,
                Stage::compute, Access::shader_read | Access::shader_write);
   gpu::bind_pso(commands, get_pipeline(Pipeline::DepthReduce));
-  auto source_extent = extent_;
-  auto destination_extent = depth_pyramid_->extent;
   const auto& mips = depth_pyramid_->mips;
-  for (size_t level = 0; level < mips.size(); ++level) {
-    const auto& mip = mips[level];
+  const auto total_mips = static_cast<uint32>(mips.size());
+
+  auto source_extent = extent_;
+  auto source_active = extent_;
+  auto dst_extent = depth_pyramid_->extent;
+  gpu::uint32x2 active_dst{std::max(1u, (extent_.x + 1u) / 2u),
+                           std::max(1u, (extent_.y + 1u) / 2u)};
+
+  // Reduce up to DEPTH_REDUCE_MAX_MIPS (6) levels per dispatch (e.g. 12 mips -> 2 dispatches).
+  // Only dispatch threadgroups covering the active viewport sub-rect, skipping POT padding.
+  for (uint32 start_mip = 0; start_mip < total_mips; start_mip += DEPTH_REDUCE_MAX_MIPS) {
+    const uint32 batch_mips = std::min<uint32>(DEPTH_REDUCE_MAX_MIPS, total_mips - start_mip);
     const auto input_tex_id =
-        level == 0 ? depth_.sampled_index().value() : mip.source.index().value();
-    const auto output_tex_id = level == 0 ? depth_pyramid_->texture.storage_index().value()
-                                          : mip.destination.index().value();
+        start_mip == 0 ? depth_.sampled_index().value() : mips[start_mip].source.index().value();
     const auto root = scratch.allocate_root<DepthReducePassRoot>();
     FATAL_IF(!root.cpu, "No room for depth reduce root");
+
+    const float2 inv_source_extent{1.0f / static_cast<float>(source_extent.x),
+                                   1.0f / static_cast<float>(source_extent.y)};
+    // For batch 0, the full depth buffer is valid and SAMPLER_NEAREST_CLAMP handles the edge.
+    // For later batches, source_extent is POT so (source_active - 1) / source_extent is exact in
+    // float and clamps Gather taps to the region written by the previous batch.
+    const float2 max_source_uv =
+        start_mip == 0 ? float2{1.0f, 1.0f}
+                       : float2{static_cast<float>(source_active.x - 1u) * inv_source_extent.x,
+                                static_cast<float>(source_active.y - 1u) * inv_source_extent.y};
+
     *root.cpu = {
-        .inv_source_extent = {1.0f / static_cast<float>(source_extent.x),
-                              1.0f / static_cast<float>(source_extent.y)},
-        .destination_extent = {destination_extent.x, destination_extent.y},
+        .inv_source_extent = inv_source_extent,
+        .max_source_uv = max_source_uv,
+        .dst_extent = {dst_extent.x, dst_extent.y},
         .input_tex_id = input_tex_id,
-        .output_tex_id = output_tex_id,
+        .mip_count = batch_mips,
     };
-    const auto groups_x =
-        (destination_extent.x + DEPTH_REDUCE_GROUP_SIZE_X - 1) / DEPTH_REDUCE_GROUP_SIZE_X;
-    const auto groups_y =
-        (destination_extent.y + DEPTH_REDUCE_GROUP_SIZE_Y - 1) / DEPTH_REDUCE_GROUP_SIZE_Y;
+    for (uint32 i = 0; i < batch_mips; ++i) {
+      const uint32 level = start_mip + i;
+      root.cpu->output_tex_ids[i] = level == 0 ? depth_pyramid_->texture.storage_index().value()
+                                               : mips[level].destination.index().value();
+    }
+
+    const uint32 groups_x = (active_dst.x + DEPTH_REDUCE_TILE_SIZE - 1u) / DEPTH_REDUCE_TILE_SIZE;
+    const uint32 groups_y = (active_dst.y + DEPTH_REDUCE_TILE_SIZE - 1u) / DEPTH_REDUCE_TILE_SIZE;
     gpu::dispatch(commands, root.gpu, {groups_x, groups_y, 1});
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
                  Access::shader_read);
 
-    source_extent = destination_extent;
-    destination_extent = {std::max(1u, source_extent.x / 2), std::max(1u, source_extent.y / 2)};
+    // Next batch reads from the last mip written here; each dispatched group covers
+    // (DEPTH_REDUCE_TILE_SIZE >> last_offset) texels in that mip (1x1 for a full 6-mip batch).
+    const uint32 last_offset = batch_mips - 1u;
+    source_extent = {std::max(1u, dst_extent.x >> last_offset),
+                     std::max(1u, dst_extent.y >> last_offset)};
+    const uint32 tile_in_last = DEPTH_REDUCE_TILE_SIZE >> last_offset;
+    source_active = {std::min(source_extent.x, groups_x * tile_in_last),
+                     std::min(source_extent.y, groups_y * tile_in_last)};
+    dst_extent = {std::max(1u, source_extent.x / 2u), std::max(1u, source_extent.y / 2u)};
+    active_dst = {std::max(1u, (source_active.x + 1u) / 2u),
+                  std::max(1u, (source_active.y + 1u) / 2u)};
   }
 }
 

@@ -9,12 +9,26 @@ groupshared Atomic<uint> s_triangle_count;
 groupshared uint s_visible_base;
 groupshared uint s_deferred_base;
 
+// Transform a local-space bounding sphere (center.xyz, radius.w) into world space.
+//
+// For a general 3x3 linear transform A = [x y z] (which may include non-uniform scale or shear),
+// the exact worst-case radius multiplier is the largest singular value of A:
+//   sigma_max(A) = sqrt(lambda_max(G)),   where G = A^T A is the 3x3 Gram matrix:
+//       [ x.x  x.y  x.z ]
+//   G = [ y.x  y.y  y.z ]
+//       [ z.x  z.y  z.z ]
+//
+// Rather than solving a cubic for the exact eigenvalues of G, we bound lambda_max(G) using
+// Gershgorin's circle theorem (equivalently ||G||_inf): every eigenvalue lies within some
+// row's disk centered at G_ii with radius sum_{j != i} |G_ij|, so:
+//   lambda_max(G) <= max_i (G_ii + sum_{j != i} |G_ij|).
+// Taking sqrt gives a conservative upper bound that is exact whenever the columns are orthogonal
+// (pure rotation + uniform/non-uniform scale, where all off-diagonal dot products are 0).
 float4 world_bounding_sphere(InstanceGPUData instance, MeshletGPUData meshlet) {
   const float3 center = mul(instance.transform, float4(meshlet.center_radius.xyz, 1.0)).xyz;
   const float3 x = mul(instance.transform, float4(1.0, 0.0, 0.0, 0.0)).xyz;
   const float3 y = mul(instance.transform, float4(0.0, 1.0, 0.0, 0.0)).xyz;
   const float3 z = mul(instance.transform, float4(0.0, 0.0, 1.0, 0.0)).xyz;
-  // Bound the largest eigenvalue of the transform's Gram matrix.
   const float xy = abs(dot(x, y));
   const float xz = abs(dot(x, z));
   const float yz = abs(dot(y, z));
@@ -23,6 +37,8 @@ float4 world_bounding_sphere(InstanceGPUData instance, MeshletGPUData meshlet) {
   return float4(center, meshlet.center_radius.w * scale);
 }
 
+// Frustum planes have unit inward-pointing normals (dot(n, p) + d >= 0 is inside).
+// The sphere is completely outside a plane iff its center's signed distance is < -radius.
 bool is_sphere_in_frustum(float4 sphere) {
   for (uint i = 0; i < 6; ++i) {
     const float4 plane = g_root.frustum_planes[i];
@@ -33,10 +49,15 @@ bool is_sphere_in_frustum(float4 sphere) {
   return true;
 }
 
+// Conservative screen-space Hi-Z occlusion test for a world-space bounding sphere.
 bool is_sphere_occluded(float4 sphere) {
   if (g_root.hiz.mip_count == 0) {
     return false;
   }
+
+  // Right-handed view space looks down -Z, so positive distance in front of the camera is -z.
+  // If the sphere's nearest point touches or lies behind the near plane, perspective bounds
+  // degenerate, so conservatively treat it as visible.
   const float3 view_center = mul(g_root.hiz.view, float4(sphere.xyz, 1.0)).xyz;
   const float view_depth = -view_center.z;
   const float radius = sphere.w + 0.0001f;
@@ -45,10 +66,25 @@ bool is_sphere_occluded(float4 sphere) {
     return false;
   }
 
-  // Tangents to the sphere give conservative screen-space bounds under perspective.
+  // Analytic screen-space AABB via exact silhouette tangents (Mara & McGuire / Lengyel).
+  //
+  // In the XZ plane, a ray from the eye (0, 0) with slope t = X / Z (line X - t*Z = 0) is tangent
+  // to the circle at (x, d) of radius r when its perpendicular distance to (x, d) equals r:
+  //   |x - t*d| / sqrt(1 + t^2) = r
+  // Squaring and collecting powers of t yields:
+  //   (d^2 - r^2) * t^2 - 2*x*d * t + (x^2 - r^2) = 0
+  // Solving with the quadratic formula (cancelling the factor of 2):
+  //   denom        = d^2 - r^2 = (d - r) * (d + r)          (> 0 since d > r)
+  //   discriminant = (x*d)^2 - (d^2 - r^2)*(x^2 - r^2)
+  //                = r^2 * (x^2 + d^2 - r^2) = r^2 * (x^2 + denom)
+  //   spread       = r * sqrt(x^2 + denom)
+  //   t_min, t_max = (x*d +- spread) / denom
+  //
+  // The same derivation holds independently in the YZ plane. Multiplying slopes by the projection
+  // scale (P_00, P_11) converts to NDC [-1, 1] (with P_11 already encoding Y-down texture rows),
+  // and (* 0.5 + 0.5) maps NDC to screen UVs [0, 1].
   const float denom = (view_depth - radius) * (view_depth + radius);
   const float2 spread = radius * sqrt(view_center.xy * view_center.xy + denom);
-  // The graphics backends map the projection's Y-down NDC to texture rows.
   const float2 scale = g_root.hiz.perspective.xy * (0.5f / denom);
   const float2 uv_a = (view_center.xy * view_depth - spread) * scale + 0.5f;
   const float2 uv_b = (view_center.xy * view_depth + spread) * scale + 0.5f;
@@ -58,24 +94,36 @@ bool is_sphere_occluded(float4 sphere) {
     return false;
   }
 
+  // Map screen UVs [0, 1] into the active half-res sub-rect of the padded POT pyramid, then pick
+  // the coarsest mip where the projected footprint is <= 1 texel wide/tall (at most 2x2 texels).
   const float2 hiz_uv_min = uv_min * g_root.hiz.uv_scale;
   const float2 hiz_uv_max = uv_max * g_root.hiz.uv_scale;
   const float2 footprint = (hiz_uv_max - hiz_uv_min) * float2(g_root.hiz.extent);
   const float footprint_max = max(footprint.x, footprint.y);
   uint mip = min(uint(ceil(log2(max(footprint_max, 1.0f)))), g_root.hiz.mip_count - 1u);
   uint2 mip_size = max(g_root.hiz.extent >> mip, 1u);
-  uint2 texel_min = min(uint2(hiz_uv_min * float2(mip_size)), mip_size - 1u);
-  uint2 texel_max = min(uint2(hiz_uv_max * float2(mip_size)), mip_size - 1u);
-  // A boundary at an exact texel coordinate can round into the next texel.
+  // Clamp to the active region written by depth_reduce so uv_max == 1.0 never reads unwritten
+  // POT padding texels.
+  uint2 active_mip_size = max((g_root.hiz.active_extent + ((1u << mip) - 1u)) >> mip, 1u);
+  uint2 texel_max_bound = min(mip_size, active_mip_size) - 1u;
+  uint2 texel_min = min(uint2(hiz_uv_min * float2(mip_size)), texel_max_bound);
+  uint2 texel_max = min(uint2(hiz_uv_max * float2(mip_size)), texel_max_bound);
+  // A boundary landing on an exact texel edge can round texel_max - texel_min to 2; stepping up
+  // one mip and right-shifting by 1 (exact because extent is POT) guarantees a <= 2x2 footprint.
   if (any(texel_max - texel_min > 1u) && mip + 1u < g_root.hiz.mip_count) {
     ++mip;
     texel_min >>= 1u;
     texel_max >>= 1u;
   }
 
+  // Project the sphere's closest point (z_v = -near_depth) to standard-Z NDC depth [0, 1]:
+  //   z_clip = P_22 * (-near_depth) + P_23,   w_clip = near_depth
+  //   z_ndc  = z_clip / w_clip = -P_22 + P_23 / near_depth
+  // Under standard depth (0 = near, 1 = far), the pyramid stores the max (farthest) depth per
+  // texel, so the sphere is occluded iff its nearest point is strictly farther than the farthest
+  // occluder depth under its footprint (plus ~2 ULPs near 1.0 for projection rounding).
   const float sphere_min_depth = -g_root.hiz.perspective.z + g_root.hiz.perspective.w / near_depth;
   Texture2D<float> hiz = gpu_texture<Texture2D<float>>(g_root.hiz.texture_index);
-  // Allow about two float depth steps near 1.0 for projection rounding.
   const float depth_bias = 0.00000012f;
   if (sphere_min_depth <= hiz.Load(int3(texel_min, mip)) + depth_bias) {
     return false;

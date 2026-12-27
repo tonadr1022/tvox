@@ -24,11 +24,13 @@ struct HiZCullParams {
   float4x4 view;
   float4 perspective; // Projection scale (x, y) and the two clip-space Z coefficients.
   uint2 extent;
+  uint2 active_extent;
   uint32 mip_count;
   uint32 texture_index;
   float near_plane;
   uint32 padding;
   float2 uv_scale;
+  uint2 padding2;
 };
 
 struct MeshletCullPassRoot {
