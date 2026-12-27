@@ -129,7 +129,8 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
         gpu::create_mesh_pso(device_, {.mesh = forward_mesh.stage(),
                                        .fragment = forward_frag.stage(),
                                        .color_targets = {{.format = scene_format}},
-                                       .depth_format = depth_format}));
+                                       .depth_format = depth_format,
+                                       .rasterization = {.cull = gpu::CullMode::clockwise}}));
 
   const auto post_vertex = shaders.load("post_process:vs_main", ShaderStage::Vertex);
   const auto post_fragment = shaders.load("post_process:fs_main", ShaderStage::Fragment);
