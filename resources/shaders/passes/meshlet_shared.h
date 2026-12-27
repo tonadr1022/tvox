@@ -15,9 +15,7 @@ struct MeshletGPUData {
 };
 
 struct MeshletTriangle {
-  uint32 x;
-  uint32 y;
-  uint32 z;
+  uint32 packed_indices; // x | (y << 8) | (z << 16)
 };
 
 struct MeshletCandidate {
@@ -27,6 +25,6 @@ struct MeshletCandidate {
 
 #ifndef __SLANG__
 static_assert(sizeof(MeshletGPUData) == 32);
-static_assert(sizeof(MeshletTriangle) == 12);
+static_assert(sizeof(MeshletTriangle) == 4);
 static_assert(sizeof(MeshletCandidate) == 16);
 #endif

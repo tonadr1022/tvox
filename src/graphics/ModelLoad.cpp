@@ -205,9 +205,9 @@ load_static_gltf_model(const std::filesystem::path& path) {
       for (size_t triangle_idx = 0; triangle_idx < built_meshlet.triangle_count; ++triangle_idx) {
         const size_t triangle_offset = built_meshlet.triangle_offset + triangle_idx * 3;
         model.meshlet_triangles.emplace_back(MeshletTriangle{
-            .x = built_triangles[triangle_offset],
-            .y = built_triangles[triangle_offset + 1],
-            .z = built_triangles[triangle_offset + 2],
+            .packed_indices = static_cast<uint32>(built_triangles[triangle_offset]) |
+                              (static_cast<uint32>(built_triangles[triangle_offset + 1]) << 8u) |
+                              (static_cast<uint32>(built_triangles[triangle_offset + 2]) << 16u),
         });
       }
     }

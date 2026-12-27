@@ -62,8 +62,8 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
 
   for (uint triangle_idx = thread_idx; triangle_idx < triangle_count;
        triangle_idx += MESHLET2_TASK_GROUP_SIZE) {
-    const MeshletTriangle tri = mesh.meshlet_triangles[meshlet.triangle_offset + triangle_idx];
-    triangles[triangle_idx] = uint3(tri.x, tri.y, tri.z);
+    const uint packed = mesh.meshlet_triangles[meshlet.triangle_offset + triangle_idx].packed_indices;
+    triangles[triangle_idx] = uint3(packed & 0xFFu, (packed >> 8u) & 0xFFu, (packed >> 16u) & 0xFFu);
 
     MeshletPOut output_primitive;
     output_primitive.material_idx = mesh.material_id;
