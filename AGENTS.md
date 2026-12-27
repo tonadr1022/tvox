@@ -17,6 +17,7 @@ resources/ -> shaders, models, shader_cache, etc.
 - Run `./build_run.sh --frames 200` for a bounded smoke run.
 - Run `./scripts/format.sh <files>` and `./scripts/tidy.sh <files>` on edited C/C++ files.
 - Install optional pre-commit hooks with `./scripts/install-hooks.sh`; stage formatter changes before committing.
+- On macOS, capture a `.gputrace` with `./scripts/capture-gpu.sh` and inspect/profile it with `gpudebug` (see `man gpudebug`; reuse `-s <id>` across queries or `--oneshot` for single queries).
 
 ## Keep context small
 
