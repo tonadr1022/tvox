@@ -1,5 +1,6 @@
 #include "instance_cull_shared.h"
 #include "NoGraphicsAPI/shader.slang"
+#include "math.slang"
 
 GPU_ROOT(InstanceCullPassRoot, g_root)
 
@@ -25,7 +26,7 @@ void cs_main(uint thread_idx: SV_GroupThreadID, uint dispatch_thread_idx: SV_Dis
     if (visible) {
       const MeshGPUData mesh = g_root.meshes[instance.mesh_id];
       meshlet_cull_work_group_item_count =
-          (mesh.meshlet_count + MESHLET2_TASK_GROUP_SIZE - 1) / MESHLET2_TASK_GROUP_SIZE;
+          divide_round_up(mesh.meshlet_count, MESHLET2_TASK_GROUP_SIZE);
       meshlet_count = mesh.meshlet_count;
     }
   }

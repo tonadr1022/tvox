@@ -1,3 +1,4 @@
+#include "math.slang"
 #include "imgui_shared.h"
 #include "NoGraphicsAPI/shader.slang"
 
@@ -14,12 +15,9 @@ ImGuiVOut vs_main(uint vertex_id: SV_VertexID) {
   const ImGuiGPUVertex vertex = g_root.vertices[vertex_id];
   const float2 pixel_position = (vertex.position - g_root.display_pos) * g_root.framebuffer_scale;
   ImGuiVOut output;
-  output.position = float4(pixel_position.x / g_root.framebuffer_size.x * 2.0 - 1.0,
-                           pixel_position.y / g_root.framebuffer_size.y * 2.0 - 1.0, 0.0, 1.0);
+  output.position = uv_to_clip(pixel_position / g_root.framebuffer_size);
   output.uv = vertex.uv;
-  output.color = float4(
-      float(vertex.color & 0xFF) / 255.0, float((vertex.color >> 8) & 0xFF) / 255.0,
-      float((vertex.color >> 16) & 0xFF) / 255.0, float((vertex.color >> 24) & 0xFF) / 255.0);
+  output.color = unpack_rgba8(vertex.color);
   return output;
 }
 

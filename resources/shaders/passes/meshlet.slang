@@ -1,5 +1,6 @@
 #include "meshlet_pass_shared.h"
 #include "NoGraphicsAPI/shader.slang"
+#include "math.slang"
 #include "material.slang"
 
 GPU_ROOT(Meshlet2PassRoot, g_root);
@@ -32,7 +33,7 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
                out vertices MeshletVOut vertices[MESHLET2_MAX_VERTICES],
                out indices uint3 triangles[MESHLET2_MAX_TRIANGLES],
                out primitives MeshletPOut primitives[MESHLET2_MAX_TRIANGLES]) {
-  const uint draw_index = g_root.draw_base + group.y * MESHLET_GRID_WIDTH + group.x;
+  const uint draw_index = g_root.draw_base + grid_index(group, MESHLET_GRID_WIDTH);
   if (draw_index >= g_root.stats->draw_count.load()) {
     SetMeshOutputCounts(0, 0);
     return;
@@ -42,9 +43,6 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
   const InstanceGPUData instance = g_root.instances[meshlet_draw.instance_id];
   const MeshGPUData mesh = g_root.meshes[instance.mesh_id];
   const MeshletGPUData meshlet = mesh.meshlets[meshlet_idx_in_instance];
-  const float4x4 model_view_proj =
-      mul(g_root.view_proj, float4x4(instance.transform, float4(0, 0, 0, 1)));
-
   const uint vertex_count = meshlet.packed_counts & 0xFFFFu;
   const uint triangle_count = meshlet.packed_counts >> 16u;
   SetMeshOutputCounts(vertex_count, triangle_count);
@@ -53,7 +51,8 @@ void mesh_main(uint thread_idx: SV_GroupThreadID, uint2 group: SV_GroupID,
     const uint source_vertex_idx = mesh.meshlet_vertices[meshlet.vertex_offset + vertex_idx];
     const Vertex source_vertex = mesh.vertices[source_vertex_idx];
     MeshletVOut output_vertex;
-    output_vertex.position = mul(model_view_proj, float4(source_vertex.position, 1.0));
+    const float3 world_position = transform_point(instance, source_vertex.position);
+    output_vertex.position = mul(g_root.view_proj, float4(world_position, 1.0));
     output_vertex.uv = source_vertex.uv;
     vertices[vertex_idx] = output_vertex;
   }

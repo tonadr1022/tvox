@@ -46,7 +46,8 @@ public:
 
   ref_ptr<Model> upload_model(const ::gfx::ModelUploadData& model);
   [[nodiscard]]
-  RenderInstanceHandle add_model_instance(const ref_ptr<Model>& model, float3 position);
+  RenderInstanceHandle add_model_instance(const ref_ptr<Model>& model,
+                                          const Transform& model_transform);
 
   // returns true if frame rendered, false if no drawable available (e.g. minimized window)
   bool render_frame(const CameraInfo& camera);
@@ -176,7 +177,6 @@ private:
   struct StaticRenderEntity {
     // TODO: instance transform allocation handle
     std::vector<InstanceGPUData> instance_datas;
-    float3 position;
   };
 
   std::vector<StaticRenderEntity> static_render_entities_;

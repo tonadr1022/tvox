@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Asset.hpp"
-#include "NoGraphicsAPIUtility/math.hpp"
+#include "core/Transform.hpp"
 #include "core/Types.hpp"
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
@@ -24,7 +24,7 @@ struct Mesh {
 
 struct MeshDraw {
   uint32 mesh_idx{};
-  float3x4 transform{math::identity3x4()};
+  Transform transform;
 };
 
 struct Material {

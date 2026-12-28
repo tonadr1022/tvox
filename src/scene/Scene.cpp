@@ -29,8 +29,19 @@ std::unordered_map<std::string, ComponentLoadFn>& get_component_loaders() {
       {"Transform",
        [](entt::registry& reg, entt::entity entity, const YAML::Node& node) {
          auto position = node["position"].as<std::array<float, 3>>();
-         reg.emplace<TransformComponent>(entity, float3{position[0], position[1], position[2]},
-                                         float4{0.0f, 0.0f, 0.0f, 1.0f});
+         Transform transform{.position = {position[0], position[1], position[2]}};
+         if (node["scale"]) {
+           transform.scale = node["scale"].as<float>();
+         }
+         if (node["rotation"]) {
+           const auto q = node["rotation"].as<std::array<float, 4>>();
+           const quaternion orientation{q[0], q[1], q[2], q[3]};
+           if (!(math::dot(orientation, orientation) > 0.0f)) {
+             throw YAML::BadConversion(node["rotation"].Mark());
+           }
+           transform.orientation = math::normalize(orientation);
+         }
+         reg.emplace<TransformComponent>(entity, transform);
        }},
       {"Model", [](entt::registry& reg, entt::entity entity, const YAML::Node& node) {
          auto guid = node["guid"].as<Guid>();

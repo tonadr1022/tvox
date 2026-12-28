@@ -324,7 +324,7 @@ Renderer::~Renderer() {
 std::expected<void, std::string>
 Renderer::resize_render_target_textures(gpu::CommandBuffer* commands, gpu::uint32x2 extent) {
   const gpu::uint32x3 size{extent.x, extent.y, 1};
-  // Half-resolution padded up to a power of two so every mip is an exact 2x2 gather.
+  // The smallest power of two at least half the viewport keeps each reduction within a 2x2 gather.
   const gpu::uint32x2 pyramid_extent{
       std::bit_ceil(std::max(1u, (size.x + 1) / 2)),
       std::bit_ceil(std::max(1u, (size.y + 1) / 2)),
@@ -531,21 +531,23 @@ ref_ptr<Model> Renderer::upload_model(const ModelUploadData& model) {
   return result;
 }
 
-RenderInstanceHandle Renderer::add_model_instance(const ref_ptr<Model>& model, float3 position) {
+RenderInstanceHandle Renderer::add_model_instance(const ref_ptr<Model>& model,
+                                                  const Transform& model_transform) {
   ASSERT(model->gpu_model_handle < resident_models_.size());
   const auto& gpu_model = resident_models_[model->gpu_model_handle];
 
   std::vector<InstanceGPUData> instance_datas;
   instance_datas.reserve(model->mesh_draws.size());
-  const float4x4 transform = math::translation(position);
-  const float3x4 model_transform{transform.rows[0], transform.rows[1], transform.rows[2]};
   uint32 mesh_base = 0;
   for (uint32 i = 0; i < model->gpu_model_handle; ++i) {
     mesh_base += static_cast<uint32>(resident_models_[i]->meshes_cpu.size());
   }
   for (const auto& draw : model->mesh_draws) {
+    const Transform world = model_transform * draw.transform;
     instance_datas.push_back(InstanceGPUData{
-        .transform = model_transform * draw.transform,
+        .position = world.position,
+        .scale = world.scale,
+        .orientation = math::to_float4(world.orientation),
         .mesh_id = mesh_base + draw.mesh_idx,
     });
   }
@@ -554,7 +556,7 @@ RenderInstanceHandle Renderer::add_model_instance(const ref_ptr<Model>& model, f
   geo_.total_meshlet_draws += gpu_model->meshlet_draw_count;
   auto handle = static_cast<RenderInstanceHandle>(static_render_entities_.size());
   static_render_entities_.emplace_back(
-      StaticRenderEntity{.instance_datas = std::move(instance_datas), .position = position});
+      StaticRenderEntity{.instance_datas = std::move(instance_datas)});
   instance_datas_dirty_ = true;
   previous_hiz_ = {};
   return handle;
@@ -859,19 +861,13 @@ void Renderer::collect_frame_stats(Frame& frame) {
 
 HiZCullParams Renderer::make_hiz_cull_params(const float4x4& view,
                                              const float4x4& projection) const {
-  // The viewport [0, W) x [0, H) maps onto [0, W/2) x [0, H/2) inside the padded POT pyramid,
-  // so screen UVs in [0, 1] scale by (W / (2 * pyramid.x), H / (2 * pyramid.y)).
   return {
       .view = view,
       .perspective = {projection[0][0], projection[1][1], projection[2][2], projection[2][3]},
       .extent = {depth_pyramid_->extent.x, depth_pyramid_->extent.y},
-      .active_extent = {std::max(1u, (extent_.x + 1u) / 2u), std::max(1u, (extent_.y + 1u) / 2u)},
       .mip_count = static_cast<uint32>(depth_pyramid_->mips.size()),
       .texture_index = depth_pyramid_->texture.sampled_index().value(),
       .near_plane = scene_near_plane,
-      .uv_scale = {static_cast<float>(extent_.x) / static_cast<float>(depth_pyramid_->extent.x * 2),
-                   static_cast<float>(extent_.y) /
-                       static_cast<float>(depth_pyramid_->extent.y * 2)},
   };
 }
 
@@ -885,14 +881,7 @@ void Renderer::build_depth_pyramid(gpu::CommandBuffer* commands, gpu::BumpAlloca
   const auto& mips = depth_pyramid_->mips;
   const auto total_mips = static_cast<uint32>(mips.size());
 
-  auto source_extent = extent_;
-  auto source_active = extent_;
-  auto dst_extent = depth_pyramid_->extent;
-  gpu::uint32x2 active_dst{std::max(1u, (extent_.x + 1u) / 2u),
-                           std::max(1u, (extent_.y + 1u) / 2u)};
-
-  // Reduce up to DEPTH_REDUCE_MAX_MIPS (6) levels per dispatch (e.g. 12 mips -> 2 dispatches).
-  // Only dispatch threadgroups covering the active viewport sub-rect, skipping POT padding.
+  // Each batch reads the previous mip (or scene depth) and fills up to six full levels.
   for (uint32 start_mip = 0; start_mip < total_mips; start_mip += DEPTH_REDUCE_MAX_MIPS) {
     const uint32 batch_mips = std::min<uint32>(DEPTH_REDUCE_MAX_MIPS, total_mips - start_mip);
     const auto input_tex_id =
@@ -900,19 +889,11 @@ void Renderer::build_depth_pyramid(gpu::CommandBuffer* commands, gpu::BumpAlloca
     const auto root = scratch.allocate_root<DepthReducePassRoot>();
     FATAL_IF(!root.cpu, "No room for depth reduce root");
 
-    const float2 inv_source_extent{1.0f / static_cast<float>(source_extent.x),
-                                   1.0f / static_cast<float>(source_extent.y)};
-    // For batch 0, the full depth buffer is valid and SAMPLER_NEAREST_CLAMP handles the edge.
-    // For later batches, source_extent is POT so (source_active - 1) / source_extent is exact in
-    // float and clamps Gather taps to the region written by the previous batch.
-    const float2 max_source_uv =
-        start_mip == 0 ? float2{1.0f, 1.0f}
-                       : float2{static_cast<float>(source_active.x - 1u) * inv_source_extent.x,
-                                static_cast<float>(source_active.y - 1u) * inv_source_extent.y};
-
+    const gpu::uint32x2 dst_extent{std::max(1u, depth_pyramid_->extent.x >> start_mip),
+                                   std::max(1u, depth_pyramid_->extent.y >> start_mip)};
     *root.cpu = {
-        .inv_source_extent = inv_source_extent,
-        .max_source_uv = max_source_uv,
+        .inv_dst_extent = {1.0f / static_cast<float>(dst_extent.x),
+                           1.0f / static_cast<float>(dst_extent.y)},
         .dst_extent = {dst_extent.x, dst_extent.y},
         .input_tex_id = input_tex_id,
         .mip_count = batch_mips,
@@ -923,23 +904,11 @@ void Renderer::build_depth_pyramid(gpu::CommandBuffer* commands, gpu::BumpAlloca
                                                : mips[level].destination.index().value();
     }
 
-    const uint32 groups_x = (active_dst.x + DEPTH_REDUCE_TILE_SIZE - 1u) / DEPTH_REDUCE_TILE_SIZE;
-    const uint32 groups_y = (active_dst.y + DEPTH_REDUCE_TILE_SIZE - 1u) / DEPTH_REDUCE_TILE_SIZE;
+    const uint32 groups_x = (dst_extent.x + DEPTH_REDUCE_TILE_SIZE - 1u) / DEPTH_REDUCE_TILE_SIZE;
+    const uint32 groups_y = (dst_extent.y + DEPTH_REDUCE_TILE_SIZE - 1u) / DEPTH_REDUCE_TILE_SIZE;
     gpu::dispatch(commands, root.gpu, {groups_x, groups_y, 1});
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
                  Access::shader_read);
-
-    // Next batch reads from the last mip written here; each dispatched group covers
-    // (DEPTH_REDUCE_TILE_SIZE >> last_offset) texels in that mip (1x1 for a full 6-mip batch).
-    const uint32 last_offset = batch_mips - 1u;
-    source_extent = {std::max(1u, dst_extent.x >> last_offset),
-                     std::max(1u, dst_extent.y >> last_offset)};
-    const uint32 tile_in_last = DEPTH_REDUCE_TILE_SIZE >> last_offset;
-    source_active = {std::min(source_extent.x, groups_x * tile_in_last),
-                     std::min(source_extent.y, groups_y * tile_in_last)};
-    dst_extent = {std::max(1u, source_extent.x / 2u), std::max(1u, source_extent.y / 2u)};
-    active_dst = {std::max(1u, (source_active.x + 1u) / 2u),
-                  std::max(1u, (source_active.y + 1u) / 2u)};
   }
 }
 
@@ -1051,7 +1020,7 @@ void Renderer::on_imgui() const {
 void Renderer::present(gpu::CommandBuffer* commands, Frame& frame) {
   gpu::end_commands(commands);
   ++latest_timeline_pt_.value;
-  const gpu::SubmitDesc submit_desc{.commands = {commands}, .completion = latest_timeline_pt_};
+  const gpu::SubmitDesc submit_desc{.commands = {&commands, 1}, .completion = latest_timeline_pt_};
   if (options_.headless_extent) {
     gpu::submit(device_, submit_desc);
   } else {

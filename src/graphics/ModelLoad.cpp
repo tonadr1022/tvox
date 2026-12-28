@@ -4,6 +4,7 @@
 #include "graphics/Renderer.hpp"
 #include "meshlet_shared.h"
 #include "vertex_shared.h"
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -22,6 +23,40 @@
 namespace gfx {
 
 namespace {
+// Recover the largest quaternion component first to remain stable near 180 degrees.
+// x, y and z are the columns of a right-handed rotation matrix.
+quaternion rotation_from_basis(float3 x, float3 y, float3 z) {
+  const float trace = x.x + y.y + z.z;
+  if (trace > 0.0f) {
+    return math::normalize(quaternion{y.z - z.y, z.x - x.z, x.y - y.x, 1.0f + trace});
+  }
+  if (x.x >= y.y && x.x >= z.z) {
+    return math::normalize(quaternion{1.0f + x.x - y.y - z.z, x.y + y.x, x.z + z.x, y.z - z.y});
+  }
+  if (y.y >= z.z) {
+    return math::normalize(quaternion{x.y + y.x, 1.0f + y.y - x.x - z.z, y.z + z.y, z.x - x.z});
+  }
+  return math::normalize(quaternion{x.z + z.x, y.z + z.y, 1.0f + z.z - x.x - y.y, x.y - y.x});
+}
+
+Transform node_world_transform(const cgltf_node& node) {
+  // Flatten the glTF hierarchy before approximating non-uniform scales.
+  cgltf_float m[16];
+  cgltf_node_transform_world(&node, m);
+  const float3 x{m[0], m[1], m[2]};
+  const float3 y{m[4], m[5], m[6]};
+  const float3 z{m[8], m[9], m[10]};
+  const float sign = math::dot(x, math::cross(y, z)) < 0.0f ? -1.0f : 1.0f;
+  const float sx = sign * math::length(x);
+  const float sy = sign * math::length(y);
+  const float sz = sign * math::length(z);
+  Transform result{.position = {m[12], m[13], m[14]}, .scale = std::cbrt(sx * sy * sz)};
+  if (result.scale != 0.0f) {
+    result.orientation = rotation_from_basis(x / sx, y / sy, z / sz);
+  }
+  return result;
+}
+
 const char* cgltf_result_to_string(cgltf_result result) {
   switch (result) {
   case cgltf_result_success:
@@ -214,32 +249,25 @@ load_static_gltf_model(const std::filesystem::path& path) {
   }
 
   const cgltf_scene& scene = data->scene ? *data->scene : data->scenes[0];
-  std::function<void(const cgltf_node&, const float3x4&)> process_node =
-      [&](const cgltf_node& node, const float3x4& parent_transform) {
-        float4x4 local_transform_values;
-        cgltf_node_transform_local(&node, &local_transform_values.rows[0].x);
-        const float3x4 local_transform = float3x4{
-            local_transform_values[0], local_transform_values[1], local_transform_values[2]};
+  std::function<void(const cgltf_node&)> process_node = [&](const cgltf_node& node) {
+    if (node.mesh) {
+      const Transform world_transform = node_world_transform(node);
+      const auto mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
+      for (const uint32 primitive_idx : primitive_indices_for_mesh[mesh_idx]) {
+        model.mesh_draws.emplace_back(MeshDraw{
+            .mesh_idx = primitive_idx,
+            .transform = world_transform,
+        });
+      }
+    }
 
-        const float3x4 world_transform = parent_transform * local_transform;
-
-        if (node.mesh) {
-          const auto mesh_idx = static_cast<size_t>(node.mesh - data->meshes);
-          for (const uint32 primitive_idx : primitive_indices_for_mesh[mesh_idx]) {
-            model.mesh_draws.emplace_back(MeshDraw{
-                .mesh_idx = primitive_idx,
-                .transform = world_transform,
-            });
-          }
-        }
-
-        for (size_t child_idx = 0; child_idx < node.children_count; ++child_idx) {
-          process_node(*node.children[child_idx], world_transform);
-        }
-      };
+    for (size_t child_idx = 0; child_idx < node.children_count; ++child_idx) {
+      process_node(*node.children[child_idx]);
+    }
+  };
 
   for (size_t node_idx = 0; node_idx < scene.nodes_count; ++node_idx) {
-    process_node(*scene.nodes[node_idx], float3x4{math::identity3x4()});
+    process_node(*scene.nodes[node_idx]);
   }
 
   // Only upload base color images referenced by the forward path.

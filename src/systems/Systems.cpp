@@ -9,7 +9,7 @@ void sync_render_instances(entt::registry& reg, gfx::Renderer& renderer) {
       entt::exclude<scene::RenderInstanceComponent>);
 
   for (auto [e, mesh, transform] : view.each()) {
-    auto handle = renderer.add_model_instance(mesh.model, transform.position);
+    auto handle = renderer.add_model_instance(mesh.model, transform);
     reg.emplace<scene::RenderInstanceComponent>(e,
                                                 scene::RenderInstanceComponent{.handle = handle});
   }

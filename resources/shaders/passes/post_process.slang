@@ -1,3 +1,4 @@
+#include "math.slang"
 #include "shader_base.h"
 #include <NoGraphicsAPI/shader.slang>
 
@@ -13,8 +14,9 @@ struct VOut {
 [shader("vertex")]
 VOut vs_main(uint vert_idx: SV_VertexID) {
   VOut o;
-  o.uv = float2((vert_idx << 1) & 2, vert_idx & 2);
-  o.pos = float4(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0, 0.0, 1.0);
+  o.uv = fullscreen_triangle_uv(vert_idx);
+  o.pos = uv_to_clip(o.uv);
+  o.pos.y = -o.pos.y;
   return o;
 }
 

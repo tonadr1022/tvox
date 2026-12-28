@@ -7,11 +7,9 @@
 #define DEPTH_REDUCE_MAX_MIPS 6
 
 struct DepthReducePassRoot {
-  float2 inv_source_extent;
-  float2 max_source_uv;
+  float2 inv_dst_extent;
   uint2 dst_extent;
   uint32 input_tex_id;
   uint32 mip_count;
   uint32 output_tex_ids[DEPTH_REDUCE_MAX_MIPS];
-  uint2 padding;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Assert.hpp"
+#include "core/Transform.hpp"
 #include "core/Types.hpp"
 #include <NoGraphicsAPIUtility/shader_types.h>
 #include <entt/entt.hpp>
@@ -21,10 +22,7 @@ struct Instance {
   float3 position{0.0f};
 };
 
-struct TransformComponent {
-  float3 position;
-  float4 rotation; // quat
-};
+using TransformComponent = Transform;
 
 struct MeshRenderComponent {
   ref_ptr<Model> model;
