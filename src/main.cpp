@@ -56,7 +56,6 @@ SDL_AppResult SDL_AppInit([[maybe_unused]] void** appstate, int argc, char** arg
   App::init(App::InitInfo{
       .position = camera_position,
       .max_frames = options->frame_limit,
-      .hiz_max_extent = options->hiz_max_extent,
       .occlusion_culling = options->occlusion_culling,
       .benchmark = options->benchmark,
       .headless_extent = headless_extent,

@@ -4,7 +4,6 @@
 
 #include "core/FileIo.hpp"
 
-#include <bit>
 #include <charconv>
 #include <string_view>
 #include <system_error>
@@ -47,20 +46,6 @@ std::expected<LaunchOptions, std::string> parse_launch_options(int argc, const c
     }
     if (arg == "--no-hiz") {
       options.occlusion_culling = false;
-      continue;
-    }
-    if (arg == "--hiz-size") {
-      if (++i == argc) {
-        return std::unexpected{"--hiz-size requires a power of two up to 4096"};
-      }
-      const std::string_view size{argv[i]};
-      uint32_t extent{};
-      const auto [end, error] = std::from_chars(size.data(), size.data() + size.size(), extent);
-      if (error != std::errc{} || end != size.end() || !std::has_single_bit(extent) ||
-          extent > 4096) {
-        return std::unexpected{"--hiz-size requires a power of two up to 4096"};
-      }
-      options.hiz_max_extent = extent;
       continue;
     }
 

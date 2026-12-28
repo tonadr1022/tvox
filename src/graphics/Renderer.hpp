@@ -24,7 +24,6 @@ namespace gfx {
 class Renderer {
 public:
   struct Options {
-    uint32 hiz_max_extent = 1024;
     bool occlusion_culling = true;
     bool benchmark = false;
     std::optional<gpu::uint32x2> headless_extent;

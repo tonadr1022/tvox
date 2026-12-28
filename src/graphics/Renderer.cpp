@@ -849,10 +849,9 @@ void Renderer::collect_frame_stats(Frame& frame) {
   for (const auto& result : frame.timestamps.read_and_clear(device_, frame.pool)) {
     timestamp_stats_.timers[result.name].push_us(result.duration_us);
     if (options_.benchmark && frame.has_culling_stats && result.name == "frame") {
-      LINFO("GPU_BENCH frame={} hiz={} primary={} retest={} gpu_ms={:.6f} extent={}x{}",
-            frame.completion.value, options_.occlusion_culling ? options_.hiz_max_extent : 0,
-            stats_.primary_triangles, stats_.retest_triangles, result.duration_us / 1000.0,
-            extent_.x, extent_.y);
+      LINFO("GPU_BENCH frame={} primary={} retest={} gpu_ms={:.6f} extent={}x{}",
+            frame.completion.value, stats_.primary_triangles, stats_.retest_triangles,
+            result.duration_us / 1000.0, extent_.x, extent_.y);
     }
   }
   frame.completion = {};

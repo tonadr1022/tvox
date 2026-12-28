@@ -16,7 +16,6 @@ struct LaunchOptions {
   };
 
   std::optional<uint64_t> frame_limit;
-  uint32_t hiz_max_extent = 1024;
   bool occlusion_culling = true;
   bool benchmark = false;
   bool headless = false;

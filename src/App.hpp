@@ -31,7 +31,6 @@ public:
   struct InitInfo {
     float3 position;
     std::optional<size_t> max_frames;
-    uint32 hiz_max_extent;
     bool occlusion_culling;
     bool benchmark;
     std::optional<uint2> headless_extent;
