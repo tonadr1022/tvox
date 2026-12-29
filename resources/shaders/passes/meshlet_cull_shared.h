@@ -5,19 +5,8 @@
 struct MeshletRange {
   uint32 instance_id;
   uint32 meshlet_base_id_in_instance;
-  uint32 meshlet_count; // 32 or less.
+  uint32 meshlet_count; // At most MESHLET2_TASK_GROUP_SIZE.
   uint32 pad;
-};
-
-struct MeshletCullState {
-  MeshletDrawStats primary;
-  MeshletDrawStats retest;
-  uint32 retest_groups_x;
-  uint32 retest_groups_y;
-  uint32 retest_groups_z;
-  Atomic<uint32> deferred_count;
-  uint32 primary_range_count;
-  uint32 padding[3];
 };
 
 struct HiZCullParams {
@@ -30,19 +19,32 @@ struct HiZCullParams {
   uint32 padding[3];
 };
 
-struct MeshletCullPassRoot {
+struct DeferredMeshletList {
+  MeshletDraw* draws;
+  Atomic<uint32>* count;
+};
+
+struct MeshletCullOutput {
+  MeshletDraw* visible_draws;
+  MeshletDrawStats* stats;
+};
+
+struct MeshletCullPrimaryPassRoot {
   HiZCullParams hiz;
   float4 frustum_planes[6];
   float4 camera_position;
   ReadPtr<InstanceGPUData> instances;
-  ReadPtr<MeshletRange> meshlet_ranges;
   ReadPtr<MeshGPUData> meshes;
-  MeshletDraw* visible_draws;
-  MeshletDraw* deferred_draws;
-  MeshletCullState* state;
+  ReadPtr<MeshletRange> meshlet_ranges;
+  ReadPtr<uint32> range_count;
+  DeferredMeshletList deferred;
+  MeshletCullOutput output;
 };
 
-#ifndef __SLANG__
-static_assert(offsetof(MeshletCullState, retest_groups_x) == 16);
-static_assert(sizeof(MeshletCullState) == 48);
-#endif
+struct MeshletCullRetestPassRoot {
+  HiZCullParams hiz;
+  ReadPtr<InstanceGPUData> instances;
+  ReadPtr<MeshGPUData> meshes;
+  DeferredMeshletList deferred;
+  MeshletCullOutput output;
+};

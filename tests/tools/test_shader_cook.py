@@ -209,6 +209,7 @@ def test_real_metal_cook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
     first = shaders.cook("metal", output, slang, 3)
     cooked = entries(first)
     assert {"post_process:vs_main", "post_process:fs_main"} <= cooked.keys()
+    assert {"meshlet_cull:cs_cull_primary", "meshlet_cull:cs_cull_retest"} <= cooked.keys()
     count = len(cooked)
     assert f"Shaders: {count} compiled, 0 cached" in capsys.readouterr().err
     assert shaders.cook("metal", output, slang, 3) == first
@@ -229,3 +230,15 @@ def test_real_metal_cook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
     probe.unlink()
     removed = shaders.cook("metal", output, slang, 3)
     assert "probe:main" not in entries(removed)
+
+    probe.write_text(
+        '#include "shader_base.h"\n'
+        "struct Root { uint32* output; uint32 value; uint32 padding; };\n"
+        "[[vk::binding(0)]] ConstantBuffer<Root> occupied;\n"
+        '[shader("compute")]\n'
+        "[numthreads(1, 1, 1)]\n"
+        "void probe(GPU_ENTRY_ROOT(Root)) { *g_entry_root.output = occupied.value; }\n"
+    )
+    with pytest.raises(ToolError, match=r"GPU_ENTRY_ROOT must bind to Metal buffer\(0\)"):
+        shaders.cook("metal", output, slang, 3)
+    assert (output / "active").resolve(strict=True) == removed

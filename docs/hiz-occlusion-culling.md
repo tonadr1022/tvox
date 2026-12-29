@@ -30,11 +30,12 @@ Each frame runs a two-phase cull/draw sequence so previously visible occluders p
   6. hiz_final      (rebuild depth pyramid for next frame's previous_hiz_)
 ```
 
-- Pass orchestration: [src/graphics/Renderer.cpp:710](../src/graphics/Renderer.cpp#L710-L767)
-- Cull shaders (`cs_cull_primary`, `cs_cull_retest`): [resources/shaders/passes/meshlet_cull.slang:92](../resources/shaders/passes/meshlet_cull.slang#L92-L196)
-- Depth pyramid build (`build_depth_pyramid`): [src/graphics/Renderer.cpp:801](../src/graphics/Renderer.cpp#L801-L837)
+- Pass orchestration: [Renderer::render_opaque](../src/graphics/Renderer.cpp#L674)
+- Cull shaders: [primary and retest entry points](../resources/shaders/passes/meshlet_cull.slang)
+- [Primary finalization](../resources/shaders/passes/meshlet_cull_primary_finalize.slang) writes the draw arguments and the indirect dispatch for the deferred list. The retest reuses the primary visible list and draw-argument buffers after the primary draw.
+- Depth pyramid build (`build_depth_pyramid`): [Renderer::build_depth_pyramid](../src/graphics/Renderer.cpp#L901)
 
-On the first frame (or immediately after resize, when `previous_hiz_.mip_count == 0`), `has_hiz_history` is `false`, so `cull_primary` skips the Hi-Z test and only passes 1–3 run to seed `previous_hiz_` for the next frame ([src/graphics/Renderer.cpp:649](../src/graphics/Renderer.cpp#L649-L654)).
+On the first frame (or immediately after resize, when `previous_hiz_.mip_count == 0`), `has_hiz_history` is `false`, so `cull_primary` skips the Hi-Z test and only passes 1–3 run to seed `previous_hiz_` for the next frame ([history check](../src/graphics/Renderer.cpp#L726)).
 
 ---
 
@@ -64,7 +65,7 @@ With a padded POT pyramid, **every level (including mip 0) is an exact non-overl
 
 - Single shader (`cs_main`): [resources/shaders/passes/depth_reduce.slang:10](../resources/shaders/passes/depth_reduce.slang#L10-L21)
 - Root struct (`DepthReducePassRoot`): [resources/shaders/passes/depth_reduce_shared.h:8](../resources/shaders/passes/depth_reduce_shared.h#L8-L14)
-- Dispatch loop: [src/graphics/Renderer.cpp:801](../src/graphics/Renderer.cpp#L801-L837)
+- Dispatch loop: [Renderer::build_depth_pyramid](../src/graphics/Renderer.cpp#L901)
 
 For destination texel `coord = (x, y)`:
 
@@ -86,9 +87,9 @@ uv_scale = (W / (2 * pyramid_extent.x),
             H / (2 * pyramid_extent.y))
 ```
 
-- Computed on CPU (`make_hiz_cull_params`): [src/graphics/Renderer.cpp:786](../src/graphics/Renderer.cpp#L786-L799)
-- Passed via `HiZCullParams`: [resources/shaders/passes/meshlet_cull_shared.h:23](../resources/shaders/passes/meshlet_cull_shared.h#L23-L32)
-- Applied in `is_sphere_occluded`: [resources/shaders/passes/meshlet_cull.slang:61](../resources/shaders/passes/meshlet_cull.slang#L61-L68)
+- Computed on CPU (`make_hiz_cull_params`): [Renderer::make_hiz_cull_params](../src/graphics/Renderer.cpp#L889)
+- Passed via `HiZCullParams`: [HiZCullParams](../resources/shaders/passes/meshlet_cull_shared.h#L12)
+- Applied in `is_sphere_occluded`: [depth_footprint](../resources/shaders/passes/math.slang#L73)
 
 At `3456 × 2102` with `pyramid_extent = 2048 × 2048`, `uv_scale = (0.84375, 0.51318)`.
 
@@ -96,7 +97,7 @@ At `3456 × 2102` with `pyramid_extent = 2048 × 2048`, `uv_scale = (0.84375, 0.
 
 ## 3. Conservative Sphere-to-Hi-Z Math
 
-Implemented in `is_sphere_occluded`: [resources/shaders/passes/meshlet_cull.slang:36](../resources/shaders/passes/meshlet_cull.slang#L36-L90).
+Implemented in `is_sphere_occluded`: [is_sphere_occluded](../resources/shaders/passes/meshlet_cull.slang#L6).
 
 ### 3.1 View-Space Bounding Sphere & Near-Plane Guard
 
@@ -108,7 +109,7 @@ view_depth = -z_v
 near_depth = view_depth - r
 ```
 
-If `near_depth <= near_plane`, the sphere intersects or lies behind the near plane and is conservatively treated as visible ([resources/shaders/passes/meshlet_cull.slang:40](../resources/shaders/passes/meshlet_cull.slang#L40-L46)).
+If `near_depth <= near_plane`, the sphere intersects or lies behind the near plane and is conservatively treated as visible ([near-plane guard](../resources/shaders/passes/math.slang#L51)).
 
 ### 3.2 Analytic Screen-Space AABB of a Perspective-Projected Sphere
 
@@ -138,7 +139,7 @@ uv_min = saturate(min(uv_a, uv_b))
 uv_max = saturate(max(uv_a, uv_b))
 ```
 
-- Implementation: [resources/shaders/passes/meshlet_cull.slang:48](../resources/shaders/passes/meshlet_cull.slang#L48-L59)
+- Implementation: [project_sphere](../resources/shaders/passes/math.slang#L44)
 
 ### 3.3 Mip Selection & 2×2 Texel Footprint
 
@@ -151,7 +152,7 @@ footprint  = (hiz_uv_max - hiz_uv_min) * pyramid_extent
 mip        = min(ceil(log2(max(footprint.x, footprint.y, 1.0))), mip_count - 1)
 ```
 
-At this `mip`, the sphere's projected width and height are each at most `1.0` texel, so it spans at most `2 × 2` texels. If a boundary lands on an exact integer texel coordinate and rounds `texel_max - texel_min` to `2`, bumping `mip` by `1` and right-shifting `texel_min`/`texel_max` by `1` (exact because `pyramid_extent` is a power of two) guarantees a `≤ 2 × 2` footprint ([resources/shaders/passes/meshlet_cull.slang:61](../resources/shaders/passes/meshlet_cull.slang#L61-L75)).
+At this `mip`, the sphere's projected width and height are each at most `1.0` texel, so it spans at most `2 × 2` texels. If a boundary lands on an exact integer texel coordinate and rounds `texel_max - texel_min` to `2`, bumping `mip` by `1` and right-shifting `texel_min`/`texel_max` by `1` (exact because `pyramid_extent` is a power of two) guarantees a `≤ 2 × 2` footprint ([footprint alignment check](../resources/shaders/passes/math.slang#L83)).
 
 ### 3.4 Conservative Depth Comparison
 
@@ -167,7 +168,7 @@ We sample the `1×1` or `2×2` texels at `(texel_min..texel_max, mip)` and take 
 occluded  <=>  sphere_min_depth > hiz_max_depth + depth_bias
 ```
 
-- Implementation: [resources/shaders/passes/meshlet_cull.slang:77](../resources/shaders/passes/meshlet_cull.slang#L77-L90)
+- Implementation: [depth comparison](../resources/shaders/passes/meshlet_cull.slang#L20)
 
 ---
 

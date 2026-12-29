@@ -104,6 +104,7 @@ class MetalBackend:
             ],
             "flags": self.flags,
             "native_flags": self.native_flags,
+            "entry_root_abi": ["g_entry_root", 0],
         }
 
     def reflect(self, source: Path, scratch: Path) -> list[tuple[str, str]]:
@@ -128,6 +129,7 @@ class MetalBackend:
         air = scratch / "shader.air"
         library = scratch / "shader.metallib"
         dependencies = scratch / "shader.d"
+        layout = scratch / "reflection.json"
         result = capture(
             [
                 self.slang,
@@ -140,10 +142,26 @@ class MetalBackend:
                 entry.stage,
                 "-depfile",
                 dependencies,
+                "-reflection-json",
+                layout,
                 "-o",
                 metal,
             ]
         )
+        uses_entry_root = any(
+            parameter["name"] == "g_entry_root"
+            for reflected_entry in json.loads(layout.read_text())["entryPoints"]
+            for parameter in reflected_entry.get("parameters", [])
+        )
+        if uses_entry_root:
+            # Slang can report an entry-relative index in JSON, even when Metal uses another slot.
+            slots = re.findall(
+                r"\bentryPointParams_g_entry_root(?:_\d+)?\s*\[\[buffer\((\d+)\)\]\]",
+                metal.read_text(),
+            )
+            if slots != ["0"]:
+                raise ToolError(f"GPU_ENTRY_ROOT must bind to Metal buffer(0), got slots {slots}")
+
         # Reflection reports the source name even when the Metal emitter renames the export.
         renamed = re.search(
             rf"entry point '{re.escape(entry.name)}' has been renamed to '(\w+)'", result.stderr

@@ -53,6 +53,11 @@ uint32 calculate_mip_levels(uint32 x, uint32 y) {
   return levels;
 }
 
+struct MeshletCullStats {
+  MeshletDrawStats primary;
+  MeshletDrawStats retest;
+};
+
 constexpr float scene_near_plane = 0.1f;
 
 constexpr auto scene_format = gpu::Format::rgba16_float;
@@ -143,10 +148,15 @@ Renderer::Pipelines Renderer::create_graphics_pipelines() {
   store(Pipeline::MeshletCullRetest, "MeshletCullRetest",
         gpu::create_compute_pso(device_, meshlet_cull_retest.stage()));
 
-  const auto meshlet_cull_finalize =
-      shaders.load("meshlet_cull_prep:cs_finalize", ShaderStage::Compute);
-  store(Pipeline::MeshletCullFinalize, "MeshletCullFinalize",
-        gpu::create_compute_pso(device_, meshlet_cull_finalize.stage()));
+  const auto meshlet_cull_primary_finalize =
+      shaders.load("meshlet_cull_primary_finalize:cs_finalize_primary", ShaderStage::Compute);
+  store(Pipeline::MeshletCullPrimaryFinalize, "MeshletCullPrimaryFinalize",
+        gpu::create_compute_pso(device_, meshlet_cull_primary_finalize.stage()));
+
+  const auto meshlet_cull_retest_finalize =
+      shaders.load("meshlet_cull_retest_finalize:cs_finalize_retest", ShaderStage::Compute);
+  store(Pipeline::MeshletCullRetestFinalize, "MeshletCullRetestFinalize",
+        gpu::create_compute_pso(device_, meshlet_cull_retest_finalize.stage()));
 
   const auto meshlet_cull_prep = shaders.load("meshlet_cull_prep:cs_main", ShaderStage::Compute);
   store(Pipeline::MeshletCullPrep, "MeshletCullPrep",
@@ -253,7 +263,7 @@ Renderer::Renderer(gpu::Device* device, Options options)
     frame.scratch = gpu::create_gpu_heap(device_, static_cast<uint64>(10 * 1024 * 1024),
                                          gpu::MemoryType::cpu_visible);
     frame.culling_readback =
-        gpu::create_gpu_heap(device_, sizeof(MeshletCullState), gpu::MemoryType::readback);
+        gpu::create_gpu_heap(device_, sizeof(MeshletCullStats), gpu::MemoryType::readback);
     FATAL_IF(!frame.pool || !frame.scratch.owner || !frame.culling_readback.range.cpu,
              "Cannot allocate frame resources");
   }
@@ -704,60 +714,46 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
   gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
                Access::shader_read | Access::shader_write);
 
-  const auto cull_state = frame_gpu_allocator.allocate<MeshletCullState>(1).range;
+  const auto cull_stats = frame_gpu_allocator.allocate<MeshletCullStats>(1).range;
+  auto* const primary_stats = &cull_stats.gpu->primary;
+  auto* const retest_stats = &cull_stats.gpu->retest;
+  const auto primary_range_count = frame_gpu_allocator.allocate<uint32>(1).range;
   const auto visible_draws =
       frame_gpu_allocator.allocate<MeshletDraw>(geo_.total_meshlet_draws).range;
-  auto* const cull_state_address = reinterpret_cast<byte*>(cull_state.gpu);
   const uint32 draw_batch_count = geo_.total_meshlet_draws / MESHLET_DRAW_BATCH_CAPACITY +
                                   (geo_.total_meshlet_draws % MESHLET_DRAW_BATCH_CAPACITY != 0);
   const auto draw_args = frame_gpu_allocator.allocate<MeshDispatchArgs>(draw_batch_count).range;
-  const auto frustum_planes = make_frustum_planes(view_proj);
   const bool has_hiz_history = options_.occlusion_culling && previous_hiz_.mip_count != 0;
-  gpu::GpuCpuRange<MeshletDraw> deferred_draws{};
+  const auto retest_dispatch = frame_gpu_allocator.allocate<ComputeDispatchParams>(1).range;
+  DeferredMeshletList deferred{.count = frame_gpu_allocator.allocate<uint32>(1).range.gpu};
   if (has_hiz_history) {
-    deferred_draws = frame_gpu_allocator.allocate<MeshletDraw>(geo_.total_meshlet_draws).range;
+    deferred.draws = frame_gpu_allocator.allocate<MeshletDraw>(geo_.total_meshlet_draws).range.gpu;
   }
   const auto current_hiz = make_hiz_cull_params(view, projection);
+  const auto* instances =
+      reinterpret_cast<const InstanceGPUData*>(instance_gpu_data_heap_.range.gpu);
+  const auto* meshes = reinterpret_cast<const MeshGPUData*>(mesh_gpu_data_heap_.range.gpu);
 
-  auto dispatch_cull_prep = [&](Pipeline pipeline, bool is_retest) {
+  auto bind_cull_root = [&]<typename Root>(Pipeline pipeline, const Root& data) {
     gpu::bind_pso(commands, get_pipeline(pipeline));
-    const auto root = scratch.allocate_root<MeshletCullPrepPassRoot>();
-    FATAL_IF(!root.cpu, "No room for meshlet cull prep root");
-    *root.cpu = {
-        .state = cull_state.gpu,
-        .primary_dispatch = primary_cull_dispatch.range.gpu,
-        .draw_args = draw_args.gpu,
-        .draw_batch_count = draw_batch_count,
-        .is_retest = is_retest,
-    };
-    gpu::dispatch(commands, root.gpu, {1, 1, 1});
+    const auto root = scratch.allocate_root<Root>();
+    FATAL_IF(!root.cpu, "No room for meshlet cull root");
+    *root.cpu = data;
+    return root.gpu;
   };
 
-  auto dispatch_meshlet_cull = [&](Pipeline pipeline, const HiZCullParams& hiz,
-                                   gpu::GpuRange dispatch_args, bool is_retest) {
-    gpu::bind_pso(commands, get_pipeline(pipeline));
-    const auto root = scratch.allocate_root<MeshletCullPassRoot>();
-    FATAL_IF(!root.cpu, "No room for meshlet cull root");
-    *root.cpu = {
-        .hiz = hiz,
-        .camera_position = float4{camera_position.x, camera_position.y, camera_position.z, 0.f},
-        .instances = reinterpret_cast<const InstanceGPUData*>(instance_gpu_data_heap_.range.gpu),
-        .meshlet_ranges = meshlet_ranges.range.gpu,
-        .meshes = reinterpret_cast<const MeshGPUData*>(mesh_gpu_data_heap_.range.gpu),
-        .visible_draws = visible_draws.gpu,
-        .deferred_draws = deferred_draws.gpu,
-        .state = cull_state.gpu,
-    };
-    std::ranges::copy(frustum_planes, root.cpu->frustum_planes);
-    gpu::dispatch_indirect(commands, root.gpu, dispatch_args);
+  auto cull_and_finalize = [&](Pipeline cull_pipeline, const auto& cull_root,
+                               gpu::GpuRange dispatch_args, Pipeline finalize_pipeline,
+                               const auto& finalize_root) {
+    gpu::dispatch_indirect(commands, bind_cull_root(cull_pipeline, cull_root), dispatch_args);
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::compute,
                  Access::shader_read | Access::shader_write);
-    dispatch_cull_prep(Pipeline::MeshletCullFinalize, is_retest);
+    gpu::dispatch(commands, bind_cull_root(finalize_pipeline, finalize_root), {1, 1, 1});
     gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::indirect | Stage::mesh,
                  Access::indirect_read | Access::shader_read);
   };
 
-  auto draw_visible_meshlets = [&](gpu::LoadOp load_op, bool is_retest) {
+  auto draw_visible_meshlets = [&](gpu::LoadOp load_op, const MeshletDrawStats* stats) {
     gpu::begin_render_pass(commands, {.colors = {{.render_view = color_view_,
                                                   .load = load_op,
                                                   .clear = {0.1f, 0.2f, 0.2f, 1.f}}},
@@ -765,24 +761,47 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
     gpu::set_depth_stencil(
         commands, {.depth_test = true, .depth_write = true, .depth_compare = gpu::CompareOp::less});
     gpu::bind_pso(commands, get_pipeline(Pipeline::Forward));
-    const auto stats_offset =
-        is_retest ? offsetof(MeshletCullState, retest) : offsetof(MeshletCullState, primary);
-    const auto* stats =
-        reinterpret_cast<const MeshletDrawStats*>(cull_state_address + stats_offset);
     draw_static_models(commands, scratch, view_proj, visible_draws.gpu, stats, draw_args,
                        draw_batch_count);
     gpu::end_render_pass(commands);
   };
 
-  dispatch_cull_prep(Pipeline::MeshletCullPrep, false);
+  const auto* prep_root = bind_cull_root(Pipeline::MeshletCullPrep,
+                                         MeshletCullPrepPassRoot{
+                                             .primary_stats = primary_stats,
+                                             .retest_stats = retest_stats,
+                                             .deferred_count = deferred.count,
+                                             .primary_range_count = primary_range_count.gpu,
+                                             .primary_dispatch = primary_cull_dispatch.range.gpu,
+                                         });
+  gpu::dispatch(commands, prep_root, {1, 1, 1});
   gpu::barrier(commands, Stage::compute, Access::shader_write,
                Stage::compute | Stage::dispatch_indirect,
                Access::shader_read | Access::shader_write | Access::indirect_read);
   {
     SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "cull_primary");
-    dispatch_meshlet_cull(Pipeline::MeshletCullPrimary,
-                          has_hiz_history ? previous_hiz_ : HiZCullParams{},
-                          gpu::gpu_range(primary_cull_dispatch.range), false);
+    MeshletCullPrimaryPassRoot primary_root{
+        .hiz = has_hiz_history ? previous_hiz_ : HiZCullParams{},
+        .camera_position = {camera_position.x, camera_position.y, camera_position.z, 0.f},
+        .instances = instances,
+        .meshes = meshes,
+        .meshlet_ranges = meshlet_ranges.range.gpu,
+        .range_count = primary_range_count.gpu,
+        .deferred = deferred,
+        .output = {.visible_draws = visible_draws.gpu, .stats = primary_stats},
+    };
+    const auto frustum_planes = make_frustum_planes(view_proj);
+    std::ranges::copy(frustum_planes, primary_root.frustum_planes);
+    cull_and_finalize(Pipeline::MeshletCullPrimary, primary_root,
+                      gpu::gpu_range(primary_cull_dispatch.range),
+                      Pipeline::MeshletCullPrimaryFinalize,
+                      MeshletCullPrimaryFinalizePassRoot{
+                          .stats = primary_stats,
+                          .draw_args = draw_args.gpu,
+                          .deferred_count = deferred.count,
+                          .retest_dispatch = retest_dispatch.gpu,
+                          .draw_batch_count = draw_batch_count,
+                      });
   }
   gpu::barrier(commands, Stage::fragment | Stage::depth_stencil_tests | Stage::color_output,
                Access::shader_read | Access::depth_stencil_write | Access::color_write,
@@ -790,7 +809,7 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
                Access::color_write | Access::depth_stencil_write);
   {
     SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "draw_primary");
-    draw_visible_meshlets(gpu::LoadOp::clear, false);
+    draw_visible_meshlets(gpu::LoadOp::clear, primary_stats);
   }
 
   if (options_.occlusion_culling) {
@@ -801,15 +820,25 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
   if (has_hiz_history) {
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "cull_retest");
+      // The primary draw must finish reading the shared visible list and draw arguments.
       gpu::barrier(commands, Stage::compute | Stage::mesh | Stage::indirect,
                    Access::shader_write | Access::shader_read | Access::indirect_read,
                    Stage::compute | Stage::dispatch_indirect,
                    Access::shader_read | Access::shader_write | Access::indirect_read);
-      dispatch_meshlet_cull(
-          Pipeline::MeshletCullRetest, current_hiz,
-          {.gpu = cull_state_address + offsetof(MeshletCullState, retest_groups_x),
-           .size = 3 * sizeof(uint32)},
-          true);
+      const MeshletCullRetestPassRoot retest_root{
+          .hiz = current_hiz,
+          .instances = instances,
+          .meshes = meshes,
+          .deferred = deferred,
+          .output = {.visible_draws = visible_draws.gpu, .stats = retest_stats},
+      };
+      cull_and_finalize(Pipeline::MeshletCullRetest, retest_root, gpu::gpu_range(retest_dispatch),
+                        Pipeline::MeshletCullRetestFinalize,
+                        MeshletCullRetestFinalizePassRoot{
+                            .stats = retest_stats,
+                            .draw_args = draw_args.gpu,
+                            .draw_batch_count = draw_batch_count,
+                        });
     }
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "draw_retest");
@@ -818,7 +847,7 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
                    Stage::depth_stencil_tests | Stage::color_output,
                    Access::depth_stencil_read | Access::depth_stencil_write | Access::color_read |
                        Access::color_write);
-      draw_visible_meshlets(gpu::LoadOp::load, true);
+      draw_visible_meshlets(gpu::LoadOp::load, retest_stats);
     }
     SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "hiz_final");
     build_depth_pyramid(commands, scratch);
@@ -830,7 +859,7 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
 
   gpu::barrier(commands, Stage::compute, Access::shader_write, Stage::transfer,
                Access::transfer_read);
-  gpu::copy_memory(commands, gpu::gpu_range(cull_state), gpu::gpu_range(frame.culling_readback));
+  gpu::copy_memory(commands, gpu::gpu_range(cull_stats), gpu::gpu_range(frame.culling_readback));
   gpu::barrier(commands, Stage::transfer, Access::transfer_write, Stage::host, Access::host_read);
   frame.has_culling_stats = true;
 }
@@ -840,10 +869,10 @@ void Renderer::collect_frame_stats(Frame& frame) {
     return;
   }
   if (frame.has_culling_stats) {
-    const auto& cull_state =
-        *reinterpret_cast<const MeshletCullState*>(frame.culling_readback.range.cpu);
-    stats_ = {.primary_triangles = cull_state.primary.triangle_count,
-              .retest_triangles = cull_state.retest.triangle_count};
+    const auto& cull_stats =
+        *reinterpret_cast<const MeshletCullStats*>(frame.culling_readback.range.cpu);
+    stats_ = {.primary_triangles = cull_stats.primary.triangle_count,
+              .retest_triangles = cull_stats.retest.triangle_count};
   }
   for (const auto& result : frame.timestamps.read_and_clear(device_, frame.pool)) {
     timestamp_stats_.timers[result.name].push_us(result.duration_us);
@@ -928,9 +957,8 @@ void Renderer::draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocat
     FATAL_IF(!root.cpu, "No room for mesh root");
     *root.cpu = draw_root;
     root.cpu->draw_base = batch * MESHLET_DRAW_BATCH_CAPACITY;
-    gpu::draw_meshlets_indirect(
-        commands, root.gpu,
-        {.gpu = reinterpret_cast<byte*>(draw_args.gpu + batch), .size = sizeof(MeshDispatchArgs)});
+    gpu::draw_meshlets_indirect(commands, root.gpu,
+                                {.gpu = draw_args.gpu + batch, .size = sizeof(MeshDispatchArgs)});
   }
 }
 

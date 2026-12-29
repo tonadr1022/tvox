@@ -5,6 +5,9 @@
 #ifdef __SLANG__
 typealias ReadPtr<T> = Ptr<T, Access.Read>;
 
+// The Metal shader cooker verifies this parameter's binding against the root slot.
+#define GPU_ENTRY_ROOT(type) uniform ConstantBuffer<type> g_entry_root
+
 struct PageRef {
   uint32 page_idx;
   uint32 element_offset;

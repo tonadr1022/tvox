@@ -121,7 +121,8 @@ private:
     MeshletCullPrimary,
     MeshletCullRetest,
     MeshletCullPrep,
-    MeshletCullFinalize,
+    MeshletCullPrimaryFinalize,
+    MeshletCullRetestFinalize,
     PostProcess,
     ImGui,
     Count

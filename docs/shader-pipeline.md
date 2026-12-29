@@ -21,6 +21,10 @@ project and font.
   discovers them and uses `<module path without .slang>:<function>` as the
   shader ID. Pipeline definitions refer to those IDs directly. Update a
   pipeline's reference when moving or renaming its entry point.
+- Compute entry points that need distinct typed roots in one module can use
+  `GPU_ENTRY_ROOT(Type)` in their parameter lists and access the root through
+  `g_entry_root`. The cooker checks the generated Metal binding against the
+  renderer's root slot, `buffer(0)`.
 - The [cook configuration](../resources/shaders/cook.toml) sets the input roots
   and Metal target options. The cooker tracks compiler and SDK identities,
   target flags, and transitive inputs. It updates the cache's `active` link only

@@ -6,7 +6,7 @@
 #include "shader_base.h"
 #include "vertex_shared.h"
 
-#define MESHLET2_TASK_GROUP_SIZE 32
+#define MESHLET2_TASK_GROUP_SIZE 64
 #define MESHLET_MESH_GROUP_SIZE 64
 #define MESHLET2_MAX_VERTICES 64
 #define MESHLET2_MAX_TRIANGLES 126
