@@ -3,10 +3,10 @@
 #include "ModelLoad.hpp"
 #include "NoGraphicsAPI/NoGraphicsAPI.hpp"
 #include "TextureHeap.hpp"
+#include "cull_meshlets_shared.h"
 #include "graphics/BufferAllocator.hpp"
 #include "graphics/Timestamps.hpp"
-#include "meshlet_cull_shared.h"
-#include "meshlet_pass_shared.h"
+#include "meshlet_draw_shared.h"
 #include "scene/Scene.hpp"
 #include <NoGraphicsAPIUtility/bump_allocator.hpp>
 #include <array>
@@ -69,8 +69,8 @@ private:
   struct Frame {
     gpu::CommandPool* pool{};
     gpu::GpuHeap scratch{};
-    gpu::GpuHeap culling_readback{};
-    bool has_culling_stats{};
+    gpu::GpuHeap meshlet_counts_readback{};
+    bool has_meshlet_counts{};
     gpu::TimelinePoint completion{};
 
     TimestampManager timestamps;
@@ -98,31 +98,34 @@ private:
     uint32 meshlet_range_max_count;
   };
 
-  void render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch, Frame& frame,
-                     const float3& camera_position, const float4x4& view,
-                     const float4x4& projection);
-  void draw_static_models(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
-                          const float4x4& view_projection, const MeshletDraw* draws,
-                          const MeshletDrawStats* stats,
-                          gpu::GpuCpuRange<MeshDispatchArgs> draw_args, uint32 batch_count) const;
+  void render_opaque_meshlets(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                              Frame& frame, const float3& camera_position, const float4x4& view,
+                              const float4x4& projection);
+  void draw_visible_meshlet_batches(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch,
+                                    const float4x4& view_projection,
+                                    const MeshletInstanceRef* visible_meshlets,
+                                    const VisibleMeshletCounts* counts,
+                                    gpu::GpuCpuRange<MeshDrawIndirectArgs> draw_args,
+                                    uint32 batch_count) const;
   void update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
-  void collect_frame_stats(Frame& frame);
-  void build_depth_pyramid(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch);
-  HiZCullParams make_hiz_cull_params(const float4x4& view, const float4x4& projection) const;
+  void collect_completed_frame_stats(Frame& frame);
+  void build_hiz_pyramid(gpu::CommandBuffer* commands, gpu::BumpAllocator& scratch);
+  HiZOcclusionParams make_hiz_occlusion_params(const float4x4& view,
+                                               const float4x4& projection) const;
 
   enum class Pipeline : size_t {
-    Forward,
-    DepthReduce,
-    InstanceCull,
-    InstanceCullPrep,
-    MeshletCullPrimary,
-    MeshletCullRetest,
-    MeshletCullPrep,
-    MeshletCullPrimaryFinalize,
-    MeshletCullRetestFinalize,
+    DrawVisibleMeshlets,
+    BuildHiZPyramid,
+    BuildInstanceMeshletRanges,
+    ResetMeshletRangeCount,
+    CullPrimaryMeshlets,
+    RetestDeferredMeshlets,
+    PrepareMeshletCulling,
+    BuildPrimaryCullArgs,
+    BuildRetestDrawArgs,
     PostProcess,
     ImGui,
     Count
@@ -190,7 +193,7 @@ private:
   gpu::RenderView* color_view_{};
   gpu::RenderView* depth_view_{};
   gpu::RenderView* display_view_{};
-  HiZCullParams previous_hiz_{};
+  HiZOcclusionParams previous_frame_hiz_{};
 
   struct DepthPyramid {
     struct Mip {

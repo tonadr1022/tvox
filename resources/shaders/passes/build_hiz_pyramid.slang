@@ -1,24 +1,24 @@
-#include "depth_reduce_shared.h"
+#include "build_hiz_pyramid_shared.h"
 #include "NoGraphicsAPI/shader.slang"
 #include "math.slang"
 
-GPU_ROOT(DepthReducePassRoot, g_root)
+GPU_ROOT(BuildHiZPyramidRoot, g_root)
 
-groupshared float s_depth[DEPTH_REDUCE_GROUP_SIZE * DEPTH_REDUCE_GROUP_SIZE];
+groupshared float s_depth[HIZ_REDUCTION_GROUP_WIDTH * HIZ_REDUCTION_GROUP_WIDTH];
 
 // Sample the destination center in source UVs. Mip 0 spans at most two source pixels
 // per axis, so the gather covers their centers. Later batches reduce exact 2x2 blocks.
 float gather_max_depth(Texture2D<float> source_texture, uint2 dst_coord) {
-  const float2 uv = (float2(dst_coord) + 0.5f) * g_root.inv_dst_extent;
+  const float2 uv = (float2(dst_coord) + 0.5f) * g_root.inverse_first_mip_extent;
   return max_quad(source_texture.Gather(gpu_sampler(SAMPLER_NEAREST_CLAMP), uv));
 }
 
 void store_mip(uint mip_offset, uint2 coord, float depth) {
   // Guard against non-square pyramids where one axis hits 1 before the other.
-  const uint2 mip_extent = max(g_root.dst_extent >> mip_offset, 1u);
+  const uint2 mip_extent = max(g_root.first_mip_extent >> mip_offset, 1u);
   if (all(coord < mip_extent)) {
     WTexture2D<float> output_texture =
-        gpu_texture<WTexture2D<float>>(g_root.output_tex_ids[mip_offset]);
+        gpu_texture<WTexture2D<float>>(g_root.output_mip_texture_indices[mip_offset]);
     output_texture.Store(coord, depth);
   }
 }
@@ -28,30 +28,30 @@ void store_mip(uint mip_offset, uint2 coord, float depth) {
 //   - Mip 0 -> Mip 1 happens purely in registers (4 gathers per thread -> 1 reduced value).
 //   - Mips 2..5 reduce 16x16 -> 8x8 -> 4x4 -> 2x2 -> 1x1 in groupshared memory.
 [shader("compute")]
-[numthreads(DEPTH_REDUCE_GROUP_SIZE * DEPTH_REDUCE_GROUP_SIZE, 1, 1)]
-void cs_main(uint2 group_id: SV_GroupID, uint tid: SV_GroupIndex) {
+[numthreads(HIZ_REDUCTION_GROUP_WIDTH * HIZ_REDUCTION_GROUP_WIDTH, 1, 1)]
+void cs_build_hiz_pyramid(uint2 group_id: SV_GroupID, uint tid: SV_GroupIndex) {
   const uint2 local_pos = swizzle_16x16(tid);
-  const uint2 mip1_pos = group_id * DEPTH_REDUCE_GROUP_SIZE + local_pos;
+  const uint2 mip1_pos = group_id * HIZ_REDUCTION_GROUP_WIDTH + local_pos;
   const uint2 mip0_base = mip1_pos * 2u;
 
-  Texture2D<float> source_texture = gpu_texture<Texture2D<float>>(g_root.input_tex_id);
+  Texture2D<float> source_texture = gpu_texture<Texture2D<float>>(g_root.source_depth_texture_index);
 
   const float d00 = gather_max_depth(source_texture, mip0_base + uint2(0u, 0u));
   const float d10 = gather_max_depth(source_texture, mip0_base + uint2(1u, 0u));
   const float d01 = gather_max_depth(source_texture, mip0_base + uint2(0u, 1u));
   const float d11 = gather_max_depth(source_texture, mip0_base + uint2(1u, 1u));
 
-  WTexture2D<float> mip0_tex = gpu_texture<WTexture2D<float>>(g_root.output_tex_ids[0]);
-  if (all(mip0_base + uint2(0u, 0u) < g_root.dst_extent)) {
+  WTexture2D<float> mip0_tex = gpu_texture<WTexture2D<float>>(g_root.output_mip_texture_indices[0]);
+  if (all(mip0_base + uint2(0u, 0u) < g_root.first_mip_extent)) {
     mip0_tex.Store(mip0_base + uint2(0u, 0u), d00);
   }
-  if (all(mip0_base + uint2(1u, 0u) < g_root.dst_extent)) {
+  if (all(mip0_base + uint2(1u, 0u) < g_root.first_mip_extent)) {
     mip0_tex.Store(mip0_base + uint2(1u, 0u), d10);
   }
-  if (all(mip0_base + uint2(0u, 1u) < g_root.dst_extent)) {
+  if (all(mip0_base + uint2(0u, 1u) < g_root.first_mip_extent)) {
     mip0_tex.Store(mip0_base + uint2(0u, 1u), d01);
   }
-  if (all(mip0_base + uint2(1u, 1u) < g_root.dst_extent)) {
+  if (all(mip0_base + uint2(1u, 1u) < g_root.first_mip_extent)) {
     mip0_tex.Store(mip0_base + uint2(1u, 1u), d11);
   }
 
@@ -70,7 +70,7 @@ void cs_main(uint2 group_id: SV_GroupID, uint tid: SV_GroupIndex) {
 
   uint2 pos = mip1_pos;
   [unroll]
-  for (uint mip = 2u; mip < DEPTH_REDUCE_MAX_MIPS; ++mip) {
+  for (uint mip = 2u; mip < HIZ_MIPS_PER_DISPATCH; ++mip) {
     if (mip >= g_root.mip_count) {
       break;
     }

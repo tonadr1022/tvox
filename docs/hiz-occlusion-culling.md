@@ -11,31 +11,25 @@ This document explains the two-phase GPU occlusion culling pipeline, the padded 
 Each frame runs a two-phase cull/draw sequence so previously visible occluders populate the depth buffer first, and newly disoccluded meshlets are recovered in the same frame without popping.
 
 ```text
-  [prev frame] previous_hiz_
-         │
-         ▼
-  1. cull_primary   (frustum + test against previous_hiz_)
-         │             ├── visible  ──► visible_draws
-         │             └── occluded ──► deferred_draws
-         ▼
-  2. draw_primary   (clear color/depth, render visible_draws)
-         ▼
-  3. hiz            (build depth pyramid from current depth buffer)
-         ▼
-  4. cull_retest    (retest deferred_draws against current_hiz)
-         │             └── now visible ──► visible_draws
-         ▼
-  5. draw_retest    (load color/depth, render recovered meshlets)
-         ▼
-  6. hiz_final      (rebuild depth pyramid for next frame's previous_hiz_)
+ResetMeshletRangeCount → BuildInstanceMeshletRanges → PrepareMeshletCulling
+  → CullPrimaryMeshlets against previous-frame Hi-Z
+  → BuildPrimaryCullArgs
+  → DrawVisibleMeshlets (primary)
+  → BuildHiZPyramid from primary depth
+  → RetestDeferredMeshlets against current-frame Hi-Z
+  → BuildRetestDrawArgs
+  → DrawVisibleMeshlets (retest)
+  → BuildHiZPyramid from final depth for the next frame
 ```
 
-- Pass orchestration: [Renderer::render_opaque](../src/graphics/Renderer.cpp#L674)
-- Cull shaders: [primary and retest entry points](../resources/shaders/passes/meshlet_cull.slang)
-- [Primary finalization](../resources/shaders/passes/meshlet_cull_primary_finalize.slang) writes the draw arguments and the indirect dispatch for the deferred list. The retest reuses the primary visible list and draw-argument buffers after the primary draw.
-- Depth pyramid build (`build_depth_pyramid`): [Renderer::build_depth_pyramid](../src/graphics/Renderer.cpp#L901)
+[BuildPrimaryCullArgs](../resources/shaders/passes/build_primary_cull_args.slang)
+writes both the primary draw args and the indirect compute args for retest.
+Retest reuses the visible meshlet list and the draw-argument buffer after the
+primary draw. [Pass orchestration](../src/graphics/Renderer.cpp#L680)
 
-On the first frame (or immediately after resize, when `previous_hiz_.mip_count == 0`), `has_hiz_history` is `false`, so `cull_primary` skips the Hi-Z test and only passes 1–3 run to seed `previous_hiz_` for the next frame ([history check](../src/graphics/Renderer.cpp#L726)).
+The first frame and the first frame after resize have no Hi-Z history. The
+primary cull runs without the occlusion test and the primary draw seeds the
+depth pyramid. [History check](../src/graphics/Renderer.cpp#L732)
 
 ---
 
@@ -63,9 +57,9 @@ If the full `[0, 1]` viewport were stretched onto a `1024 × 1024` or `2048 × 2
 
 With a padded POT pyramid, **every level (including mip 0) is an exact non-overlapping 2×2 reduction** handled by a single compute shader:
 
-- Single shader (`cs_main`): [resources/shaders/passes/depth_reduce.slang:10](../resources/shaders/passes/depth_reduce.slang#L10-L21)
-- Root struct (`DepthReducePassRoot`): [resources/shaders/passes/depth_reduce_shared.h:8](../resources/shaders/passes/depth_reduce_shared.h#L8-L14)
-- Dispatch loop: [Renderer::build_depth_pyramid](../src/graphics/Renderer.cpp#L901)
+- Single shader (`cs_build_hiz_pyramid`): [build_hiz_pyramid.slang](../resources/shaders/passes/build_hiz_pyramid.slang#L30)
+- Root struct (`BuildHiZPyramidRoot`): [build_hiz_pyramid_shared.h](../resources/shaders/passes/build_hiz_pyramid_shared.h#L9)
+- Dispatch loop: [Renderer::build_hiz_pyramid](../src/graphics/Renderer.cpp#L911)
 
 For destination texel `coord = (x, y)`:
 
@@ -87,8 +81,8 @@ uv_scale = (W / (2 * pyramid_extent.x),
             H / (2 * pyramid_extent.y))
 ```
 
-- Computed on CPU (`make_hiz_cull_params`): [Renderer::make_hiz_cull_params](../src/graphics/Renderer.cpp#L889)
-- Passed via `HiZCullParams`: [HiZCullParams](../resources/shaders/passes/meshlet_cull_shared.h#L12)
+- Computed on CPU (`make_hiz_occlusion_params`): [Renderer::make_hiz_occlusion_params](../src/graphics/Renderer.cpp#L899)
+- Passed via `HiZOcclusionParams`: [HiZOcclusionParams](../resources/shaders/passes/cull_meshlets_shared.h#L12)
 - Applied in `is_sphere_occluded`: [depth_footprint](../resources/shaders/passes/math.slang#L73)
 
 At `3456 × 2102` with `pyramid_extent = 2048 × 2048`, `uv_scale = (0.84375, 0.51318)`.
@@ -97,7 +91,7 @@ At `3456 × 2102` with `pyramid_extent = 2048 × 2048`, `uv_scale = (0.84375, 0.
 
 ## 3. Conservative Sphere-to-Hi-Z Math
 
-Implemented in `is_sphere_occluded`: [is_sphere_occluded](../resources/shaders/passes/meshlet_cull.slang#L6).
+Implemented in `is_sphere_occluded`: [is_sphere_occluded](../resources/shaders/passes/cull_meshlets.slang#L6).
 
 ### 3.1 View-Space Bounding Sphere & Near-Plane Guard
 
@@ -168,7 +162,7 @@ We sample the `1×1` or `2×2` texels at `(texel_min..texel_max, mip)` and take 
 occluded  <=>  sphere_min_depth > hiz_max_depth + depth_bias
 ```
 
-- Implementation: [depth comparison](../resources/shaders/passes/meshlet_cull.slang#L20)
+- Implementation: [depth comparison](../resources/shaders/passes/cull_meshlets.slang#L20)
 
 ---
 
@@ -188,15 +182,15 @@ Measured with `MTL_DEBUG_LAYER=0 ./build_run.sh --benchmark --frames 600` (frame
 
 | Pass | Old 1024 (3 shaders) | Old 2048 (3 shaders) | Padded POT (1 shader) |
 |---|---:|---:|---:|
-| `hiz` | `0.0765 ms` | `0.3053 ms` | `0.2168 ms` |
-| `hiz_final` | `0.0767 ms` | `0.3043 ms` | `0.2172 ms` |
-| **`hiz + hiz_final`** | **`0.1545 ms`** | **`0.6107 ms`** | **`0.4355 ms`** |
-| `cull_primary` | `0.8666 ms` | `0.8820 ms` | `0.8758 ms` |
-| **`draw_primary`** | **`9.9836 ms`** | **`10.0719 ms`** | **`9.3740 ms`** |
-| `cull_retest` | `0.4592 ms` | `0.4637 ms` | `0.4646 ms` |
-| `draw_retest` | `0.0208 ms` | `0.0210 ms` | `0.0209 ms` |
+| Primary-depth Hi-Z | `0.0765 ms` | `0.3053 ms` | `0.2168 ms` |
+| Final-depth Hi-Z | `0.0767 ms` | `0.3043 ms` | `0.2172 ms` |
+| **Both Hi-Z builds** | **`0.1545 ms`** | **`0.6107 ms`** | **`0.4355 ms`** |
+| Primary cull and args | `0.8666 ms` | `0.8820 ms` | `0.8758 ms` |
+| **Primary draw** | **`9.9836 ms`** | **`10.0719 ms`** | **`9.3740 ms`** |
+| Deferred retest and args | `0.4592 ms` | `0.4637 ms` | `0.4646 ms` |
+| Retest draw | `0.0208 ms` | `0.0210 ms` | `0.0209 ms` |
 | **Total `frame`** | **`12.0653 ms`** | **`12.5690 ms`** | **`11.6634 ms`** |
 
 Key observation:
-- At the same `2048×2048` size, the single `Gather` shader cuts `hiz + hiz_final` by **29%** (`0.436 ms` vs `0.611 ms`).
-- Compared to the old `1024×1024` pyramid, building `2048×2048` costs `+0.281 ms` in `hiz + hiz_final`, but avoiding `cs_resample`'s overlapping footprints culls **2.57M more triangles** and cuts `draw_primary` by **`0.610 ms`**, resulting in a net faster frame with 1 shader instead of 3.
+- At the same `2048×2048` size, the single `Gather` shader cuts both Hi-Z builds by **29%** (`0.436 ms` vs `0.611 ms`).
+- Compared to the old `1024×1024` pyramid, building `2048×2048` costs `+0.281 ms` in both Hi-Z builds, but avoiding `cs_resample`'s overlapping footprints culls **2.57M more triangles** and cuts the primary draw by **`0.610 ms`**, resulting in a net faster frame with 1 shader instead of 3.

@@ -1,15 +1,15 @@
 #pragma once
 
-#include "meshlet_pass_shared.h"
+#include "meshlet_draw_shared.h"
 
-struct MeshletRange {
+struct InstanceMeshletRange {
   uint32 instance_id;
-  uint32 meshlet_base_id_in_instance;
-  uint32 meshlet_count; // At most MESHLET2_TASK_GROUP_SIZE.
+  uint32 first_meshlet_index;
+  uint32 meshlet_count; // At most MESHLET_CULL_THREADS.
   uint32 pad;
 };
 
-struct HiZCullParams {
+struct HiZOcclusionParams {
   float4x4 view;
   float4 perspective; // Projection scale (x, y) and the two clip-space Z coefficients.
   uint2 extent;
@@ -20,29 +20,29 @@ struct HiZCullParams {
 };
 
 struct DeferredMeshletList {
-  MeshletDraw* draws;
+  MeshletInstanceRef* meshlets;
   Atomic<uint32>* count;
 };
 
 struct MeshletCullOutput {
-  MeshletDraw* visible_draws;
-  MeshletDrawStats* stats;
+  MeshletInstanceRef* visible_meshlets;
+  VisibleMeshletCounts* counts;
 };
 
-struct MeshletCullPrimaryPassRoot {
-  HiZCullParams hiz;
+struct CullPrimaryMeshletsRoot {
+  HiZOcclusionParams hiz;
   float4 frustum_planes[6];
   float4 camera_position;
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshGPUData> meshes;
-  ReadPtr<MeshletRange> meshlet_ranges;
+  ReadPtr<InstanceMeshletRange> meshlet_ranges;
   ReadPtr<uint32> range_count;
   DeferredMeshletList deferred;
   MeshletCullOutput output;
 };
 
-struct MeshletCullRetestPassRoot {
-  HiZCullParams hiz;
+struct RetestDeferredMeshletsRoot {
+  HiZOcclusionParams hiz;
   ReadPtr<InstanceGPUData> instances;
   ReadPtr<MeshGPUData> meshes;
   DeferredMeshletList deferred;

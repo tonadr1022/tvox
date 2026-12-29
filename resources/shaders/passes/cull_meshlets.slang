@@ -1,9 +1,9 @@
-#include "meshlet_cull_shared.h"
+#include "cull_meshlets_shared.h"
 #include "NoGraphicsAPI/shader.slang"
 #include "math.slang"
 
 // Conservative screen-space Hi-Z occlusion test for a world-space bounding sphere.
-bool is_sphere_occluded(HiZCullParams hiz, float4 sphere) {
+bool is_sphere_occluded(HiZOcclusionParams hiz, float4 sphere) {
   if (hiz.mip_count == 0) {
     return false;
   }
@@ -35,10 +35,10 @@ bool is_sphere_occluded(HiZCullParams hiz, float4 sphere) {
   return projected.min_depth > hiz_max_depth + depth_bias;
 }
 
-void append_visible_meshlet(MeshletCullOutput output, MeshletDraw draw, uint triangle_count) {
-  const uint index = output.stats->draw_count.add(1u);
-  output.stats->triangle_count.add(triangle_count);
-  output.visible_draws[index] = draw;
+void append_visible_meshlet(MeshletCullOutput output, MeshletInstanceRef meshlet_ref, uint triangle_count) {
+  const uint index = output.counts->meshlet_count.add(1u);
+  output.counts->triangle_count.add(triangle_count);
+  output.visible_meshlets[index] = meshlet_ref;
 }
 
 bool is_meshlet_cone_culled(InstanceGPUData instance, MeshletGPUData meshlet, float4 sphere,
@@ -55,25 +55,25 @@ bool is_meshlet_cone_culled(InstanceGPUData instance, MeshletGPUData meshlet, fl
 }
 
 [shader("compute")]
-[numthreads(MESHLET2_TASK_GROUP_SIZE, 1, 1)]
-void cs_cull_primary(GPU_ENTRY_ROOT(MeshletCullPrimaryPassRoot), uint thread_idx: SV_GroupIndex,
+[numthreads(MESHLET_CULL_THREADS, 1, 1)]
+void cs_cull_primary_meshlets(GPU_ENTRY_ROOT(CullPrimaryMeshletsRoot), uint thread_idx: SV_GroupIndex,
                     uint2 group: SV_GroupID) {
-  const uint group_index = grid_index(group, MESHLET_GRID_WIDTH);
+  const uint group_index = grid_index(group, MESHLET_DISPATCH_GRID_WIDTH);
   if (group_index >= *g_entry_root.range_count) {
     return;
   }
 
-  const MeshletRange range = g_entry_root.meshlet_ranges[group_index];
+  const InstanceMeshletRange range = g_entry_root.meshlet_ranges[group_index];
   if (thread_idx >= range.meshlet_count) {
     return;
   }
 
-  MeshletDraw draw = {};
-  draw.instance_id = range.instance_id;
-  draw.meshlet_idx_in_instance = range.meshlet_base_id_in_instance + thread_idx;
-  const InstanceGPUData instance = g_entry_root.instances[draw.instance_id];
+  MeshletInstanceRef meshlet_ref = {};
+  meshlet_ref.instance_id = range.instance_id;
+  meshlet_ref.meshlet_index = range.first_meshlet_index + thread_idx;
+  const InstanceGPUData instance = g_entry_root.instances[meshlet_ref.instance_id];
   const MeshletGPUData meshlet =
-      g_entry_root.meshes[instance.mesh_id].meshlets[draw.meshlet_idx_in_instance];
+      g_entry_root.meshes[instance.mesh_id].meshlets[meshlet_ref.meshlet_index];
   const float4 sphere = transform_sphere(instance, meshlet.center_radius);
   if (!is_sphere_in_frustum(sphere, g_entry_root.frustum_planes) ||
       is_meshlet_cone_culled(instance, meshlet, sphere, g_entry_root.camera_position.xyz)) {
@@ -82,30 +82,30 @@ void cs_cull_primary(GPU_ENTRY_ROOT(MeshletCullPrimaryPassRoot), uint thread_idx
 
   if (is_sphere_occluded(g_entry_root.hiz, sphere)) {
     const uint index = g_entry_root.deferred.count->add(1u);
-    g_entry_root.deferred.draws[index] = draw;
+    g_entry_root.deferred.meshlets[index] = meshlet_ref;
     return;
   }
 
-  append_visible_meshlet(g_entry_root.output, draw, meshlet.packed_counts >> 16u);
+  append_visible_meshlet(g_entry_root.output, meshlet_ref, meshlet.packed_counts >> 16u);
 }
 
 [shader("compute")]
-[numthreads(MESHLET2_TASK_GROUP_SIZE, 1, 1)]
-void cs_cull_retest(GPU_ENTRY_ROOT(MeshletCullRetestPassRoot), uint thread_idx: SV_GroupIndex,
+[numthreads(MESHLET_CULL_THREADS, 1, 1)]
+void cs_retest_deferred_meshlets(GPU_ENTRY_ROOT(RetestDeferredMeshletsRoot), uint thread_idx: SV_GroupIndex,
                     uint2 group: SV_GroupID) {
-  const uint group_index = grid_index(group, MESHLET_GRID_WIDTH);
-  const uint deferred_index = group_index * MESHLET2_TASK_GROUP_SIZE + thread_idx;
+  const uint group_index = grid_index(group, MESHLET_DISPATCH_GRID_WIDTH);
+  const uint deferred_index = group_index * MESHLET_CULL_THREADS + thread_idx;
   if (deferred_index >= g_entry_root.deferred.count->load()) {
     return;
   }
 
-  const MeshletDraw draw = g_entry_root.deferred.draws[deferred_index];
-  const InstanceGPUData instance = g_entry_root.instances[draw.instance_id];
+  const MeshletInstanceRef meshlet_ref = g_entry_root.deferred.meshlets[deferred_index];
+  const InstanceGPUData instance = g_entry_root.instances[meshlet_ref.instance_id];
   const MeshletGPUData meshlet =
-      g_entry_root.meshes[instance.mesh_id].meshlets[draw.meshlet_idx_in_instance];
+      g_entry_root.meshes[instance.mesh_id].meshlets[meshlet_ref.meshlet_index];
   if (is_sphere_occluded(g_entry_root.hiz, transform_sphere(instance, meshlet.center_radius))) {
     return;
   }
 
-  append_visible_meshlet(g_entry_root.output, draw, meshlet.packed_counts >> 16u);
+  append_visible_meshlet(g_entry_root.output, meshlet_ref, meshlet.packed_counts >> 16u);
 }

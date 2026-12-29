@@ -2,7 +2,7 @@
 
 #include "instance_data_shared.h"
 #include "material_shared.h"
-#include "meshlet_pass_shared.h"
+#include "meshlet_draw_shared.h"
 #include "shader_base.h"
 #include "vertex_shared.h"
 

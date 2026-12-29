@@ -2,14 +2,14 @@
 
 #include "shader_base.h"
 
-struct ComputeDispatchParams {
+struct ComputeIndirectArgs {
   Atomic<uint32> group_count_x;
   uint32 group_count_y;
   uint32 group_count_z;
   uint32 pad;
 };
 
-struct InstanceCullPrepPassRoot {
-  ComputeDispatchParams* output;
-  uint32 paddington[2];
+struct ResetMeshletRangeCountRoot {
+  ComputeIndirectArgs* primary_cull_dispatch_args;
+  uint32 padding[2];
 };

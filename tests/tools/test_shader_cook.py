@@ -209,7 +209,18 @@ def test_real_metal_cook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
     first = shaders.cook("metal", output, slang, 3)
     cooked = entries(first)
     assert {"post_process:vs_main", "post_process:fs_main"} <= cooked.keys()
-    assert {"meshlet_cull:cs_cull_primary", "meshlet_cull:cs_cull_retest"} <= cooked.keys()
+    assert {
+        "reset_meshlet_range_count:cs_reset_meshlet_range_count",
+        "build_instance_meshlet_ranges:cs_build_instance_meshlet_ranges",
+        "prepare_meshlet_culling:cs_prepare_meshlet_culling",
+        "cull_meshlets:cs_cull_primary_meshlets",
+        "build_primary_cull_args:cs_build_primary_cull_args",
+        "draw_visible_meshlets:ms_emit_meshlet",
+        "draw_visible_meshlets:fs_shade_meshlet",
+        "build_hiz_pyramid:cs_build_hiz_pyramid",
+        "cull_meshlets:cs_retest_deferred_meshlets",
+        "build_retest_draw_args:cs_build_retest_draw_args",
+    } <= cooked.keys()
     count = len(cooked)
     assert f"Shaders: {count} compiled, 0 cached" in capsys.readouterr().err
     assert shaders.cook("metal", output, slang, 3) == first
