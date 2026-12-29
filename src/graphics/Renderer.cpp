@@ -38,6 +38,11 @@ namespace gfx {
 
 namespace {
 
+using gpu::Access;
+using gpu::LoadOp;
+using gpu::Stage;
+using gpu::StoreOp;
+
 uint32 calculate_mip_levels(uint32 x, uint32 y) {
   uint32 levels = 1;
   while (x > 1 || y > 1) {
@@ -623,31 +628,27 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     const auto view =
         math::look_at_rh(camera.position, camera.position + camera.forward, float3(0, 1, 0));
 
-    const bool draw_ui = !options_.headless_extent;
-    const auto imgui_textures =
-        draw_ui ? update_imgui_textures() : std::expected<void, std::string>{};
-    if (draw_ui && !imgui_textures) {
-      LWARN("Cannot update ImGui textures: {}", imgui_textures.error());
-    }
+    update_imgui_textures();
 
     texture_descriptors_.bind_descriptor_heap(commands);
     gpu::set_sampler_descriptor_heap(commands, sampler_heap_);
+
     render_opaque(commands, scratch, frame, camera.position, view, projection);
 
-    using gpu::Access;
-    using gpu::Stage;
     gpu::barrier(commands, Stage::color_output, Access::color_write, Stage::fragment,
                  Access::shader_read);
     {
       SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "post_process");
-      gpu::begin_render_pass(
-          commands, {.colors = {{.render_view = target_view, .load = gpu::LoadOp::discard}}});
+      gpu::begin_render_pass(commands,
+                             {.colors = {{.render_view = target_view, .load = LoadOp::discard}}});
       gpu::bind_pso(commands, get_pipeline(Pipeline::PostProcess));
       const auto root = scratch.allocate_root<PostProcessRoot>();
       FATAL_IF(!root.cpu, "No room for post process root");
       *root.cpu = {.mult = 1.f, .tex = color_.sampled_index().value()};
       gpu::draw(commands, root.gpu, 3);
-      if (draw_ui && imgui_textures) {
+
+      const bool should_draw_ui = !options_.headless_extent;
+      if (should_draw_ui) {
         draw_imgui(commands, get_pipeline(Pipeline::ImGui), scratch, extent_);
       }
       gpu::end_render_pass(commands);
@@ -663,8 +664,6 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
                              const float4x4& projection) {
   const auto view_proj = projection * view;
   auto& frame_gpu_allocator = buffer_allocators_[frame_index_];
-  using gpu::Access;
-  using gpu::Stage;
 
   const auto primary_cull_dispatch = frame_gpu_allocator.allocate<ComputeDispatchParams>(1);
 
@@ -672,7 +671,6 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
     SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "instance_cull_prep");
     gpu::bind_pso(commands, get_pipeline(Pipeline::InstanceCullPrep));
     const auto root = scratch.allocate_root<InstanceCullPrepPassRoot>();
-    FATAL_IF(!root.cpu, "No room for instance cull prep root");
     *root.cpu = InstanceCullPrepPassRoot{
         .output = primary_cull_dispatch.range.gpu,
     };
@@ -687,7 +685,6 @@ void Renderer::render_opaque(gpu::CommandBuffer* commands, gpu::BumpAllocator& s
     SCOPED_GPU_TIMESTAMP(frame.timestamps, commands, "instance_cull");
     gpu::bind_pso(commands, get_pipeline(Pipeline::InstanceCull));
     const auto root = scratch.allocate_root<InstanceCullPassRoot>();
-    FATAL_IF(!root.cpu, "No room for instance cull root");
     *root.cpu = InstanceCullPassRoot{
         .instance_datas =
             reinterpret_cast<const InstanceGPUData*>(instance_gpu_data_heap_.range.gpu),

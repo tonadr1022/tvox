@@ -13,10 +13,10 @@
 
 namespace gfx {
 
-std::expected<void, std::string> Renderer::update_imgui_textures() {
+void Renderer::update_imgui_textures() {
   const auto* draw_data = ImGui::GetDrawData();
   if (!draw_data || !draw_data->Textures) {
-    return {};
+    return;
   }
 
   for (auto* data : *draw_data->Textures) {
@@ -33,13 +33,13 @@ std::expected<void, std::string> Renderer::update_imgui_textures() {
       continue;
     }
     if (data->Format != ImTextureFormat_RGBA32) {
-      return std::unexpected("Unsupported ImGui texture format");
+      return;
     }
     texture_descriptors_.reserve_descriptor_slots(1, latest_timeline_pt_.value);
 
     gpu::UploadQueue queue{device_};
     if (!queue.valid()) {
-      return std::unexpected("Cannot create ImGui upload queue");
+      return;
     }
     // Upload a replacement so earlier frames can keep sampling the old atlas.
     TextureUploadBatch batch{textures_, queue};
@@ -57,7 +57,6 @@ std::expected<void, std::string> Renderer::update_imgui_textures() {
     data->SetTexID(static_cast<ImTextureID>(texture.sampled_index().value()) + 1);
     data->SetStatus(ImTextureStatus_OK);
   }
-  return {};
 }
 
 void draw_imgui(gpu::CommandBuffer* commands, const gpu::PSO* pipeline, gpu::BumpAllocator& scratch,

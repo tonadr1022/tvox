@@ -105,7 +105,7 @@ private:
                           const float4x4& view_projection, const MeshletDraw* draws,
                           const MeshletDrawStats* stats,
                           gpu::GpuCpuRange<MeshDispatchArgs> draw_args, uint32 batch_count) const;
-  std::expected<void, std::string> update_imgui_textures();
+  void update_imgui_textures();
   std::expected<void, std::string> resize_render_target_textures(gpu::CommandBuffer* commands,
                                                                  gpu::uint32x2 extent);
   void present(gpu::CommandBuffer* commands, Frame& frame);
