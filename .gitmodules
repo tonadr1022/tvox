@@ -9,8 +9,8 @@
 	url = https://github.com/zeux/meshoptimizer.git
 [submodule "third_party/NoGraphicsAPI"]
 	path = third_party/NoGraphicsAPI
-	url = https://github.com/sebbbi/NoGraphicsAPI.git
-	branch = petafab
+	url = https://github.com/tonadr1022/NoGraphicsAPI.git
+	branch = tvox
 [submodule "third_party/tomlplusplus"]
 	path = third_party/tomlplusplus
 	url = https://github.com/marzer/tomlplusplus.git

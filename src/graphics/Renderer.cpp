@@ -628,7 +628,9 @@ bool Renderer::render_frame(const CameraInfo& camera) {
     const auto view =
         math::look_at_rh(camera.position, camera.position + camera.forward, float3(0, 1, 0));
 
-    update_imgui_textures();
+    if (!options_.headless_extent) {
+      update_imgui_textures();
+    }
 
     texture_descriptors_.bind_descriptor_heap(commands);
     gpu::set_sampler_descriptor_heap(commands, sampler_heap_);

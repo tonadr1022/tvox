@@ -13,9 +13,6 @@ from .shader_backend import Backend, CompiledShader, Entry, MetalBackend
 from .shader_cache import SCHEMA, Artifact, ShaderCache, read_json, write_json
 
 CONFIG = ROOT / "resources/shaders/cook.toml"
-OVERLAY_SOURCE = Path("third_party/NoGraphicsAPI/include/NoGraphicsAPI/shader.slang")
-OVERLAY_PATCH = Path("resources/shaders/nographicsapi-pr23.patch")
-OVERLAY_FILE = Path("include/NoGraphicsAPI/shader.slang")
 DEFAULT_OUTPUT = ROOT / "build/shaders"
 
 
@@ -68,7 +65,7 @@ class Snapshot:
 
     @classmethod
     def read(cls, root: Path, settings: Settings) -> "Snapshot":
-        paths = {OVERLAY_SOURCE, OVERLAY_PATCH}
+        paths: set[Path] = set()
         for directory in {settings.source_root, *settings.include_roots}:
             full_path = root / directory
             if not full_path.is_dir():
@@ -80,13 +77,6 @@ class Snapshot:
             if path.is_relative_to(settings.source_root) and path.suffix == ".slang"
         )
         return cls(modules, {path.as_posix(): digest_file(root / path) for path in sorted(paths)})
-
-
-def prepare_overlay(root: Path, scratch: Path) -> Path:
-    output = scratch / OVERLAY_FILE
-    output.parent.mkdir(parents=True)
-    run(["patch", "-f", "-o", output, root / OVERLAY_SOURCE, "-i", root / OVERLAY_PATCH], cwd=root)
-    return scratch / "include"
 
 
 @dataclass(frozen=True)
@@ -142,15 +132,12 @@ def compile_job(backend: Backend, source_root: Path, scratch: Path, job: Job) ->
 
 
 def dependency_paths(
-    root: Path, scratch: Path, source: Path, dependencies: list[Path]
+    root: Path, source: Path, dependencies: list[Path]
 ) -> list[str]:
-    patched = (scratch / OVERLAY_FILE).resolve()
     paths = {source.relative_to(root).as_posix()}
     for dependency in dependencies:
         resolved = (root / dependency).resolve()
-        if resolved == patched:
-            paths.update((OVERLAY_SOURCE.as_posix(), OVERLAY_PATCH.as_posix()))
-        elif resolved.is_relative_to(root):
+        if resolved.is_relative_to(root):
             paths.add(resolved.relative_to(root).as_posix())
         else:
             raise ToolError(f"Shader dependency is outside the configured checkout: {resolved}")
@@ -216,9 +203,7 @@ def cook_locked(
         },
     )
     for job, output in compiled:
-        dependencies = dependency_paths(
-            root, scratch, source_root / job.entry.module, output.dependencies
-        )
+        dependencies = dependency_paths(root, source_root / job.entry.module, output.dependencies)
         key = cache.job_key(snapshot.inputs, dependencies, job.recipe)
         if key is None:
             missing = sorted(set(dependencies) - snapshot.inputs.keys())
@@ -253,14 +238,13 @@ def cook(target: str, output: Path, slang: str, parallelism: int) -> Path:
         with TemporaryDirectory(dir=output) as temporary:
             scratch = Path(temporary)
             snapshot = Snapshot.read(ROOT, settings)
-            overlay = prepare_overlay(ROOT, scratch)
             includes = tuple(ROOT / path for path in settings.include_roots)
             backend = MetalBackend(
                 slang,
                 settings.sdk,
                 settings.deployment_target,
                 settings.metal_standard,
-                (overlay, *includes),
+                includes,
             )
             return cook_locked(
                 ROOT, settings, target, output, backend, snapshot, scratch, parallelism

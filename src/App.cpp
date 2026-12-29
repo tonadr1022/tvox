@@ -88,7 +88,6 @@ App::App(const InitInfo& info)
                                  .x = info.headless_extent->x, .y = info.headless_extent->y}}
                            : std::nullopt;
   renderer_ = make_scoped<gfx::Renderer>(device_, gfx::Renderer::Options{
-                                                      .hiz_max_extent = info.hiz_max_extent,
                                                       .occlusion_culling = info.occlusion_culling,
                                                       .benchmark = info.benchmark,
                                                       .headless_extent = renderer_headless_extent,

@@ -10,7 +10,7 @@ import pytest
 from tvox_tools import shaders
 from tvox_tools.process import ToolError
 from tvox_tools.shader_backend import CompiledShader, Entry, read_depfile
-from tvox_tools.shaders import OVERLAY_PATCH, OVERLAY_SOURCE, Settings, Snapshot, cook_locked
+from tvox_tools.shaders import Settings, Snapshot, cook_locked
 
 
 class FakeBackend:
@@ -70,10 +70,6 @@ class Fixture:
 
 @pytest.fixture
 def fixture(tmp_path: Path) -> Fixture:
-    for name in (OVERLAY_SOURCE, OVERLAY_PATCH):
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
     passes = tmp_path / "passes"
     passes.mkdir()
     (passes / "post.slang").write_text("vs_main fs_main")
